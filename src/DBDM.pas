@@ -835,12 +835,8 @@ begin
         if Result='' then
           Result:='0';
       end;
-    ftDateTime, ftTimeStamp:
-      Result:=''''+FormatDateTime('yyyy-mm-dd hh:nn:ss', Field.AsDateTime)+'''';
-    ftDate:
-      Result:=''''+FormatDateTime('yyyy-mm-dd', Field.AsDateTime)+'''';
-    ftTime:
-      Result:=''''+FormatDateTime('hh:nn:ss', Field.AsDateTime)+'''';
+    ftDate, ftTime, ftDateTime, ftTimeStamp:
+      Result:=QuotedStr(FormatSQLDateTime(Field.DataType, Field.AsDateTime));
   else
     Result:=''''+DMMain.ReplaceText(Field.AsString, '''', '''''')+'''';
   end;

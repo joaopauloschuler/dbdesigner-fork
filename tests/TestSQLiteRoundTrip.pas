@@ -476,6 +476,31 @@ begin
   DMDB.SQLConn.ExecuteDirect('DROP TABLE nums');
 end;
 
+procedure TestInsertDateTimes;
+var
+  SavedSettings: TFormatSettings;
+begin
+  DMDB.SQLConn.ExecuteDirect('CREATE TABLE moments(at_time DATETIME PRIMARY KEY, ' +
+    'tm TIME, stamp TIMESTAMP, day DATE)');
+  // Truncating the fractional key would cause a duplicate on replay.
+  DMDB.SQLConn.ExecuteDirect('INSERT INTO moments VALUES ' +
+    '(''2025-01-02 03:04:05'', ''06:07:08'', ''2025-01-02 09:10:11'', NULL), ' +
+    '(''2025-01-02 03:04:05.007'', ''06:07:08.123'', ''2025-01-02 09:10:11.456'', ''2025-01-02'')');
+  SavedSettings := DefaultFormatSettings;
+  try
+    DefaultFormatSettings.DecimalSeparator := ',';
+    DefaultFormatSettings.TimeSeparator := '.';
+    CheckInsertRow('moments',
+      'at_time = ''2025-01-02 03:04:05.007'' AND tm = ''06:07:08.123'' AND ' +
+      'stamp = ''2025-01-02 09:10:11.456'' AND day = ''2025-01-02'' AND ' +
+      'EXISTS (SELECT 1 FROM moments WHERE at_time = ''2025-01-02 03:04:05'' AND ' +
+      'tm = ''06:07:08'' AND stamp = ''2025-01-02 09:10:11'' AND day IS NULL)');
+  finally
+    DefaultFormatSettings := SavedSettings;
+  end;
+  DMDB.SQLConn.ExecuteDirect('DROP TABLE moments');
+end;
+
 procedure CheckInsertTarget(const SelectSQL, Target: string);
 var
   Inserts: string;
@@ -549,6 +574,7 @@ begin
     TestSQLiteScriptCommands;
     TestInsertBooleans;
     TestInsertNumbers;
+    TestInsertDateTimes;
     TestInsertTargets;
     TestTextDefaults;
     TestCompositeForeignKey('(a,b,c)', '', 'a=x,b=y,c=z', '(1,2,3)');
