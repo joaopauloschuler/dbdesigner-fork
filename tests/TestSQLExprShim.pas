@@ -380,7 +380,9 @@ var
         WriteLn('  rejected save: ', E.Message);
         if Retry then
           Check((Pos('copy', LowerCase(E.Message)) > 0) and (Pos('Discard Changes', E.Message) > 0),
-            'retry should explain how to recover unsaved edits');
+            'retry should explain how to recover unsaved edits')
+        else if (MaxErrors = 0) and (TableName <> 'ignored') then
+          Check(Pos('UNIQUE constraint failed', E.Message) > 0, 'lost the original constraint error');
         Exit;
       end;
     end;
@@ -408,6 +410,9 @@ begin
   CDS.Next;
   ChangeValue('three'); // UNIQUE violation after a successful write
   ExpectFailure(False);
+  // Check before CheckRows opens and closes a query on the original
+  // connection, which would commit its idle transaction and mask a lock.
+  Writer.ExecuteDirect('UPDATE ' + TableName + ' SET val=val WHERE id=3');
   CheckRows('saved,two,three');
   Check(CDS.Active and (CDS.ChangeCount > 0) and (CDS.FieldByName('val').AsString = 'three'),
     'failed edit disappeared after partial save');
@@ -431,6 +436,7 @@ begin
   // If the first write fails, the whole change log is still safe to retry.
   ChangeValue('three');
   ExpectFailure(False);
+  Writer.ExecuteDirect('UPDATE ' + TableName + ' SET val=val WHERE id=3');
   ChangeValue('retry');
   CDS.ApplyUpdates(MaxErrors);
   Check(CDS.ChangeCount = 0, 'save after first-row failure left pending changes');
@@ -605,6 +611,7 @@ begin
     Conn.ExecuteDirect('CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, val VARCHAR(12))');
     Conn.ExecuteDirect('CREATE TABLE history (id INT PRIMARY KEY, OLD_id INT, OLD_status VARCHAR(12))');
     Conn.ExecuteDirect('CREATE TABLE edits (id INT PRIMARY KEY, val VARCHAR(12) UNIQUE)');
+    Conn.ExecuteDirect('CREATE TABLE rolledback (id INT PRIMARY KEY, val VARCHAR(12) UNIQUE ON CONFLICT ROLLBACK)');
     Conn.ExecuteDirect('CREATE TABLE ignored (id INT PRIMARY KEY, val VARCHAR(12) UNIQUE ON CONFLICT IGNORE)');
     Conn.ExecuteDirect(CreateSharedTable);
     WriteLn('Created customers table');
@@ -690,6 +697,7 @@ begin
       CheckOldPrefixColumns;
       CheckPartialSave(0);
       CheckPartialSave(-1);
+      CheckPartialSave(0, 'rolledback');
       CheckZeroRowWrites;
       CheckPartialSave(0, 'ignored');
       CheckPartialSave(-1, 'ignored');

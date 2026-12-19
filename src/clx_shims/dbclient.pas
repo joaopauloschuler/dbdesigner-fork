@@ -45,7 +45,7 @@ type
 
 implementation
 
-uses Provider, FPSQLScanner, SqlExpr, SQLDB, StrUtils;
+uses Provider, FPSQLScanner, SqlExpr, SQLDB, SQLite3Dyn, StrUtils;
 
 type
   // Access to the protected TableName of the source query.
@@ -210,6 +210,8 @@ var
   Src: TCustomSQLQuery;
   Conn: TSQLConnection;
   Qry: TSQLQuery;
+  Trans: TSQLTransaction;
+  IsSQLite: Boolean;
   P: TParam;
   i: Integer;
   F: TField;
@@ -327,23 +329,40 @@ begin
       else
         AssignParam(P, F, F.Value);
     end;
-    if (Qry.Transaction <> nil) and not TSQLTransaction(Qry.Transaction).Active then
-      TSQLTransaction(Qry.Transaction).StartTransaction;
-    Qry.ExecSQL;
-    // SQLite counts even unchanged matches. Zero means the original row
-    // disappeared or SQLite ignored the write (e.g. ON CONFLICT IGNORE).
-    if (Conn is TSQLConnector) and SameText(TSQLConnector(Conn).ConnectorType, 'SQLite3') and
-      (Qry.RowsAffected = 0) then
-    begin
-      if Qry.Transaction <> nil then
-        TSQLTransaction(Qry.Transaction).RollbackRetaining;
-      raise EDatabaseError.Create('This change affected no rows in ' + FTableName +
-        '. The original row may be missing or SQLite may have ignored the write.');
+    IsSQLite := (Conn is TSQLConnector) and SameText(TSQLConnector(Conn).ConnectorType, 'SQLite3');
+    Trans := TSQLTransaction(Qry.Transaction);
+    if (Trans <> nil) and not Trans.Active then
+      Trans.StartTransaction;
+    try
+      Qry.ExecSQL;
+      // SQLite counts even unchanged matches. Zero means the original row
+      // disappeared or SQLite ignored the write (e.g. ON CONFLICT IGNORE).
+      if IsSQLite and (Qry.RowsAffected = 0) then
+        raise EDatabaseError.Create('This change affected no rows in ' + FTableName +
+          '. The original row may be missing or SQLite may have ignored the write.');
+      // Match dbExpress auto-commit without closing other datasets.
+      if (Trans <> nil) and Trans.Active then
+        Trans.CommitRetaining;
+    except
+      on E: EDatabaseError do
+      begin
+        // A failed statement or COMMIT can leave SQLite holding a write
+        // lock. Rolling back this row preserves earlier committed rows.
+        if IsSQLite and (Trans <> nil) and Trans.Active and Conn.Connected then
+          try
+            // ON CONFLICT ROLLBACK ends SQLite's transaction itself.
+            // Restore the deferred transaction SQLDB still considers active.
+            if sqlite3_get_autocommit(Conn.Handle) <> 0 then
+              Conn.ExecuteDirect('BEGIN', Trans)
+            else
+              Trans.RollbackRetaining;
+          except
+            on CleanupError: Exception do
+              E.Message := E.Message + LineEnding + CleanupError.Message;
+          end;
+        raise;
+      end;
     end;
-    // dbExpress auto-committed; SQLDB keeps the statement in the transaction
-    // (see the sqlexpr shim's ExecSQL / ExecuteDirect).
-    if (Qry.Transaction <> nil) and TSQLTransaction(Qry.Transaction).Active then
-      TSQLTransaction(Qry.Transaction).CommitRetaining;
     FHasAppliedRows := True;
   finally
     Qry.Free;
