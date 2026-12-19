@@ -46,6 +46,112 @@ begin
   WriteLn('  external write ok ', Stage, ' (', ExpectRows, ' rows)');
 end;
 
+procedure CheckRowIdentity;
+
+  procedure CheckValues(const Expected: string);
+  begin
+    DS.SQL.Text := 'SELECT group_concat(val) FROM (SELECT val FROM pairs ORDER BY rowid)';
+    DS.Open;
+    if DS.Fields[0].AsString <> Expected then
+    begin
+      WriteLn('FAIL: expected "', Expected, '", got "', DS.Fields[0].AsString, '"');
+      Halt(1);
+    end;
+    DS.Close;
+  end;
+
+  procedure CheckRejected(const Columns, Reason: string; DeleteRow: Boolean);
+  var
+    Rejected: Boolean;
+  begin
+    DS.SQL.Text := 'SELECT ' + Columns + ' FROM pairs ORDER BY rowid';
+    CDS.Open;
+    if DeleteRow then
+      CDS.Delete
+    else
+    begin
+      CDS.Edit;
+      CDS.FieldByName('val').AsString := 'changed';
+      CDS.Post;
+    end;
+    Rejected := False;
+    try
+      CDS.ApplyUpdates(0);
+    except
+      on E: EDatabaseError do
+      begin
+        Rejected := Pos(Reason, LowerCase(E.Message)) > 0;
+        WriteLn('  rejected change: ', E.Message);
+      end;
+    end;
+    CDS.Close;
+    CheckValues('one,two');
+    if not Rejected then
+    begin
+      WriteLn('FAIL: expected error for ', Reason);
+      Halt(1);
+    end;
+  end;
+
+begin
+  WriteLn('Testing client dataset updates by original primary key:');
+  CDS.ReadOnly := False;
+  Conn.ExecuteDirect('INSERT INTO pairs VALUES (3,1,''one''),(3,2,''two'')');
+  CheckRejected('a,val', 'primary key', False);
+  CheckRejected('a,val', 'primary key', True);
+
+  // Changing a key must locate the original row, even with the key fields out of order.
+  DS.SQL.Text := 'SELECT b,val,a FROM pairs ORDER BY b';
+  CDS.Open;
+  CDS.Edit;
+  CDS.FieldByName('b').AsInteger := 4;
+  CDS.FieldByName('val').AsString := 'changed';
+  CDS.Post;
+  CDS.ApplyUpdates(0);
+  CDS.Close;
+  CheckValues('changed,two');
+  DS.SQL.Text := 'SELECT * FROM pairs WHERE b=4';
+  CDS.Open;
+  CDS.Delete;
+  CDS.ApplyUpdates(0);
+  CDS.Close;
+  CheckValues('two');
+
+  // SQLite allows multiple rows with the same NULL-bearing composite key.
+  Conn.ExecuteDirect('DELETE FROM pairs');
+  Conn.ExecuteDirect('INSERT INTO pairs VALUES (3,NULL,''one''),(3,NULL,''two'')');
+  CheckRejected('*', 'null', False);
+  CheckRejected('*', 'null', True);
+
+  // INSERT needs no original key, including when the SELECT omits it.
+  DS.SQL.Text := 'SELECT val FROM pairs';
+  CDS.Open;
+  CDS.Append;
+  CDS.FieldByName('val').AsString := 'three';
+  CDS.Post;
+  CDS.ApplyUpdates(0);
+  CDS.Close;
+  CheckValues('one,two,three');
+
+  DS.SQL.Text := 'SELECT id,name FROM customers ORDER BY id';
+  CDS.Open;
+  CDS.Next;
+  CDS.Edit;
+  CDS.FieldByName('name').AsString := 'Updated';
+  CDS.Post;
+  CDS.ApplyUpdates(0);
+  CDS.Close;
+  DS.SQL.Text := 'SELECT id FROM customers WHERE name=''Updated''';
+  DS.Open;
+  if (DS.RecordCount <> 1) or (DS.FieldByName('id').AsInteger <> 2) then
+  begin
+    WriteLn('FAIL: update by single-column primary key did not persist');
+    Halt(1);
+  end;
+  DS.Close;
+  CDS.ReadOnly := True;
+end;
+
 begin
   WriteLn('=== SQLExpr Shim Test (Delphi-compatible API → SQLDB) ===');
   WriteLn;
@@ -84,6 +190,7 @@ begin
 
     // Create a table via ExecuteDirect
     Conn.ExecuteDirect('CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, email TEXT)');
+    Conn.ExecuteDirect('CREATE TABLE pairs (a INTEGER, b INTEGER, val VARCHAR(12), PRIMARY KEY (a,b))');
     WriteLn('Created customers table');
 
     // Insert data
@@ -161,6 +268,8 @@ begin
       CheckExternalWrite('while the client dataset is open', 5);
       CDS.Close;
       DS.Close;
+
+      CheckRowIdentity;
 
       DS.SQL.Text := 'SELECT * FROM nosuch';
       Failed := False;

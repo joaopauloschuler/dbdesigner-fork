@@ -10,6 +10,7 @@ type
     FProviderName: string;
     FSourceDataSet: TDataSet;
     FTableName: string;
+    FPrimaryKeyFields: string;
     procedure SetProviderName(const Value: string);
     function FindProviderDataSet: TDataSet;
     procedure CopyProviderFlags;
@@ -19,7 +20,7 @@ type
     // into UPDATE/INSERT/DELETE statements on the provider's connection;
     // TBufDataset itself only raises "ApplyRecUpdate not supported"
     // (model-edit-bug-catalog #43). Done here with the table name and the
-    // primary-key ProviderFlags that the source TSQLQuery worked out on Open.
+    // primary key that the source TSQLQuery worked out on Open.
     procedure ApplyRecUpdate(UpdateKind: DB.TUpdateKind); override;
   public
     procedure Open; reintroduce;
@@ -46,13 +47,23 @@ procedure TCustomClientDataSet.CopyProviderFlags;
 var
   i: Integer;
   SrcField: TField;
+  Indexes: TServerIndexDefs;
 begin
   FTableName := '';
+  FPrimaryKeyFields := '';
   if not (FSourceDataSet is TCustomSQLQuery) then
     Exit;
   FTableName := TSQLQueryAccess(FSourceDataSet).TableName;
-  // pfInKey is set by TSQLQuery (UsePrimaryKeyAsKey) on the fields of the
-  // table's primary key; CopyFromDataset only copies the FieldDefs.
+  // SQLDB marks even a partial key with pfInKey. Keep the full definition
+  // with the buffered rows, since the source query may close or be reused.
+  Indexes := TSQLQueryAccess(FSourceDataSet).ServerIndexDefs;
+  for i := 0 to Indexes.Count - 1 do
+    if ixPrimary in Indexes[i].Options then
+    begin
+      FPrimaryKeyFields := Indexes[i].Fields;
+      Break;
+    end;
+  // CopyFromDataset only copies the FieldDefs.
   for i := 0 to Fields.Count - 1 do
   begin
     SrcField := FSourceDataSet.FindField(Fields[i].FieldName);
@@ -68,19 +79,33 @@ var
   Qry: TSQLQuery;
   i: Integer;
   F: TField;
-  QuotedName, SetPart, WherePart, ColPart, ValPart, SQL: string;
+  QuotedName, SetPart, ColPart, ValPart, SQL: string;
 
-  procedure AddWhere(AField: TField);
+  function KeyWhere: string;
+  var
+    KeyPos: Integer;
+    KeyName: string;
+    KeyField: TField;
+    Original: Variant;
   begin
-    if not (pfInKey in AField.ProviderFlags) then
-      Exit;
-    if WherePart <> '' then
-      WherePart := WherePart + ' and ';
-    QuotedName := Conn.FieldNameQuoteChars[0] + AField.FieldName + Conn.FieldNameQuoteChars[1];
-    if VarIsNull(AField.OldValue) then
-      WherePart := WherePart + '(' + QuotedName + ' is null)'
-    else
-      WherePart := WherePart + '(' + QuotedName + '=:"OLD_' + AField.FieldName + '")';
+    if FPrimaryKeyFields = '' then
+      raise EDatabaseError.Create('Cannot apply changes: the table ' + FTableName + ' has no known primary key.');
+    Result := '';
+    KeyPos := 1;
+    while KeyPos <= Length(FPrimaryKeyFields) do
+    begin
+      KeyName := ExtractFieldName(FPrimaryKeyFields, KeyPos);
+      KeyField := FindField(KeyName);
+      if (KeyField = nil) or (KeyField.FieldKind <> fkData) or not (pfInKey in KeyField.ProviderFlags) then
+        raise EDatabaseError.Create('Cannot apply changes: the result must include primary key field ' + KeyName + '.');
+      Original := KeyField.OldValue;
+      if VarIsNull(Original) or VarIsEmpty(Original) then
+        raise EDatabaseError.Create('Cannot apply changes: original primary key field ' + KeyName + ' is NULL.');
+      if Result <> '' then
+        Result := Result + ' and ';
+      Result := Result + '(' + Conn.FieldNameQuoteChars[0] + KeyField.FieldName + Conn.FieldNameQuoteChars[1] +
+        '=:"OLD_' + KeyField.FieldName + '")';
+    end;
   end;
 
   // Date / time values go to the server as ISO text: TSQLite3Connection binds a
@@ -112,7 +137,7 @@ begin
     raise EDatabaseError.Create('Cannot apply changes: the statement is not a single-table SELECT.');
   Conn := TSQLConnection(Src.DataBase);
 
-  SetPart := ''; WherePart := ''; ColPart := ''; ValPart := '';
+  SetPart := ''; ColPart := ''; ValPart := '';
   for i := 0 to Fields.Count - 1 do
   begin
     F := Fields[i];
@@ -121,19 +146,14 @@ begin
     QuotedName := Conn.FieldNameQuoteChars[0] + F.FieldName + Conn.FieldNameQuoteChars[1];
     case UpdateKind of
       DB.ukModify:
-        begin
-          AddWhere(F);
-          if (pfInUpdate in F.ProviderFlags) and not F.ReadOnly then
-            SetPart := SetPart + QuotedName + '=:"' + F.FieldName + '",';
-        end;
+        if (pfInUpdate in F.ProviderFlags) and not F.ReadOnly then
+          SetPart := SetPart + QuotedName + '=:"' + F.FieldName + '",';
       DB.ukInsert:
         if (pfInUpdate in F.ProviderFlags) and not F.ReadOnly and not F.IsNull then
         begin
           ColPart := ColPart + QuotedName + ',';
           ValPart := ValPart + ':"' + F.FieldName + '",';
         end;
-      DB.ukDelete:
-        AddWhere(F);
     end;
   end;
 
@@ -142,9 +162,7 @@ begin
       begin
         if SetPart = '' then
           raise EDatabaseError.Create('Cannot apply changes: no updatable fields.');
-        if WherePart = '' then
-          raise EDatabaseError.Create('Cannot apply changes: the table ' + FTableName + ' has no primary key in the result.');
-        SQL := 'update ' + FTableName + ' set ' + Copy(SetPart, 1, Length(SetPart) - 1) + ' where ' + WherePart;
+        SQL := 'update ' + FTableName + ' set ' + Copy(SetPart, 1, Length(SetPart) - 1) + ' where ' + KeyWhere;
       end;
     DB.ukInsert:
       begin
@@ -153,12 +171,8 @@ begin
         SQL := 'insert into ' + FTableName + ' (' + Copy(ColPart, 1, Length(ColPart) - 1) + ') values (' +
           Copy(ValPart, 1, Length(ValPart) - 1) + ')';
       end;
-    else
-      begin
-        if WherePart = '' then
-          raise EDatabaseError.Create('Cannot apply changes: the table ' + FTableName + ' has no primary key in the result.');
-        SQL := 'delete from ' + FTableName + ' where ' + WherePart;
-      end;
+    DB.ukDelete:
+      SQL := 'delete from ' + FTableName + ' where ' + KeyWhere;
   end;
 
   Qry := TSQLQuery.Create(nil);
