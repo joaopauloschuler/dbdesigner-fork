@@ -838,7 +838,9 @@ begin
       s:='';
       for i:=0 to theQry.Fields.Count-1 do
       begin
-        if(theQry.Fields[i].DataType=ftSmallint)or
+        if(theQry.Fields[i].IsNull)then
+          s:=s+'NULL'
+        else if(theQry.Fields[i].DataType=ftSmallint)or
           (theQry.Fields[i].DataType=ftInteger)or
           (theQry.Fields[i].DataType=ftWord)or
           (theQry.Fields[i].DataType=ftLargeint)or
@@ -921,7 +923,9 @@ begin
       s:='';
       for i:=0 to theQry.Fields.Count-1 do
       begin
-        if(theQry.Fields[i].DataType=ftSmallint)or
+        if(theQry.Fields[i].IsNull)then
+          s:=s+'NULL'
+        else if(theQry.Fields[i].DataType=ftSmallint)or
           (theQry.Fields[i].DataType=ftInteger)or
           (theQry.Fields[i].DataType=ftWord)or
           (theQry.Fields[i].DataType=ftLargeint)or
