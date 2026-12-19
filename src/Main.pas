@@ -1747,16 +1747,18 @@ begin
 end;
 
 procedure TMainForm.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
-//var i: integer;
+var i: Integer;
 begin
   CanClose:=True;
 
-  {for i:=MDIChildCount-1 downto 0 do
-  begin
-    TEERForm(MDIChildren[I]).FormCloseQuery(self, CanClose);
-    if(CanClose=false)then
-      break;
-  end;}
+  // Embedded models are outside the LCL's MDI close checks. Query only,
+  // so a later cancellation leaves all models open.
+  for i:=EERFormCount-1 downto 0 do
+    if not EERFormAt(i).CloseQuery then
+    begin
+      CanClose:=False;
+      Exit;
+    end;
 end;
 
 procedure TMainForm.RefreshTmrTimer(Sender: TObject);
