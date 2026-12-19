@@ -41,7 +41,8 @@ begin
   end;
 end;
 
-function ImportTables(ParentForm: TForm; const TableNames: string): TEERModel;
+function ImportTables(ParentForm: TForm; const TableNames: string;
+  StdInserts: Boolean = False): TEERModel;
 var
   Tables: TStringList;
 begin
@@ -51,15 +52,15 @@ begin
   try
     Tables.CommaText := TableNames;
     DMDBEER.EERSQLiteReverseEngineer(Result, nil, Tables, 3, True, False, nil,
-      TLabel.Create(ParentForm));
+      TLabel.Create(ParentForm), StdInserts);
   finally
     Tables.Free;
   end;
 end;
 
-function SQLiteDDL(Table: TEERTable): string;
+function SQLiteDDL(Table: TEERTable; StdInserts: Boolean = False): string;
 begin
-  Result := Table.GetSQLCreateCode(True, True, True, True, False, False, True,
+  Result := Table.GetSQLCreateCode(True, True, True, True, StdInserts, False, True,
     True, False, False, False, False, False, 'SQLite');
 end;
 
@@ -286,6 +287,49 @@ begin
   DMDB.SQLConn.ExecuteDirect('DROP TABLE notes');
 end;
 
+procedure TestMultilineSQLiteDDL;
+const
+  StoredNote = 'O''Brien  ' + LineEnding + LineEnding + LineEnding +
+    '  ' + LineEnding + '-- still text';
+  DefaultNote = 'default  ' + LineEnding + LineEnding + LineEnding + 'end';
+var
+  ParentForm: TForm;
+  Model: TEERModel;
+  Table: TEERTable;
+  DDL: string;
+begin
+  WriteLn('Testing multiline standard inserts and defaults in SQLite DDL');
+  DMDB.SQLConn.ExecuteDirect('CREATE TABLE notes(id INTEGER PRIMARY KEY, ' +
+    'note TEXT DEFAULT ' + QuotedStr(DefaultNote) + ')');
+  DMDB.SQLConn.ExecuteDirect('INSERT INTO notes VALUES (1, ' + QuotedStr(StoredNote) + ')');
+  ParentForm := TForm.Create(nil);
+  try
+    Model := ImportTables(ParentForm, 'notes', True);
+    Table := TEERTable(Model.GetEERObjectByName(EERTable, 'notes'));
+    Check(Table <> nil, 'Missing notes table');
+    DDL := SQLiteDDL(Table, True);
+    DMDB.SQLConn.ExecuteDirect('DROP TABLE notes');
+    ExecuteScript(DDL);
+    DMDB.SQLConn.ExecuteDirect('INSERT INTO notes(id) VALUES (2)');
+    DMDB.OutputQry.SQL.Text := 'SELECT note FROM notes ORDER BY id';
+    DMDB.OutputQry.Open;
+    try
+      Check(DMDB.OutputQry.Fields[0].AsString = StoredNote,
+        'Export changed the standard insert' + LineEnding + DDL);
+      DMDB.OutputQry.Next;
+      Check(DMDB.OutputQry.Fields[0].AsString = DefaultNote,
+        'Export changed the multiline default' + LineEnding + DDL);
+    finally
+      DMDB.OutputQry.Close;
+    end;
+    Check(Pos(');'#13#10#13#10'INSERT INTO ', DDL) > 0,
+      'Expected one blank line between CREATE TABLE and INSERT');
+    DMDB.SQLConn.ExecuteDirect('DROP TABLE notes');
+  finally
+    ParentForm.Free;
+  end;
+end;
+
 procedure TestScriptBoundaries;
 begin
   DMDB.SQLConn.ExecuteDirect('CREATE TABLE "O''Brien"(id INTEGER PRIMARY KEY)');
@@ -412,6 +456,7 @@ begin
 
     TestInsertNulls;
     TestMultilineInserts;
+    TestMultilineSQLiteDDL;
     TestScriptBoundaries;
     TestInsertBooleans;
     TestInsertNumbers;

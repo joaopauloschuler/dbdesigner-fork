@@ -153,7 +153,7 @@ implementation
 
 {$R *.lfm}
 
-uses DBConnSelect, MainDM, FmtBCD;
+uses DBConnSelect, MainDM, FmtBCD, SQLScriptUtils;
 
 procedure TDMDB.DataModuleCreate(Sender: TObject);
 begin
@@ -962,40 +962,7 @@ end;
 function TDMDB.GetFirstSQLCmdFromScript(var cmds: String): String;
 var theCmdList: TStringList;
   cmd, closingDelimiter, trimmedLine: string;
-  cmdComplete, commentLine: Boolean;
-
-  // Track only whether the end of the line is inside quotes or a block
-  // comment. A doubled quote closes and immediately reopens the literal.
-  procedure ScanLine(const Line: string);
-  var i: Integer;
-  begin
-    i:=1;
-    while i<=Length(Line) do
-    begin
-      if closingDelimiter<>'' then
-      begin
-        if (Line[i]=closingDelimiter[1]) and
-          (Copy(Line, i, Length(closingDelimiter))=closingDelimiter) then
-        begin
-          Inc(i, Length(closingDelimiter)-1);
-          closingDelimiter:='';
-        end;
-      end
-      else
-        case Line[i] of
-          '''', '"', '`': closingDelimiter:=Line[i];
-          '[': closingDelimiter:=']';
-          '-': if Copy(Line, i, 2)='--' then Break;
-          '/': if Copy(Line, i, 2)='/*' then
-            begin
-              closingDelimiter:='*/';
-              Inc(i);
-            end;
-        end;
-      Inc(i);
-    end;
-  end;
-
+  cmdComplete: Boolean;
 begin
   theCmdList:=TStringList.Create;
   try
@@ -1007,17 +974,12 @@ begin
     while(theCmdList.Count>0)and(Not(cmdComplete))do
     begin
       trimmedLine:=Trim(theCmdList[0]);
-      commentLine:=(closingDelimiter='') and
-        ((Copy(trimmedLine, 1, 2)='//') or (Copy(trimmedLine, 1, 2)='--'));
-
-      if(Not(commentLine))then
+      if ScanSQLScriptLine(trimmedLine, closingDelimiter) then
       begin
         //Add line to command
         if(cmd<>'')then
           cmd:=cmd+#13#10;
         cmd:=cmd+theCmdList[0];
-
-        ScanLine(theCmdList[0]);
 
         // Blank lines and trailing semicolons are data inside a literal.
         if closingDelimiter='' then

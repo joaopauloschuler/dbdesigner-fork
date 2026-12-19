@@ -1199,7 +1199,7 @@ type
 
 implementation
 
-uses MainDM, EERDM;
+uses MainDM, EERDM, SQLScriptUtils;
 
 // -----------------------------------------------
 // Implementation of the MAIN-Class
@@ -14537,19 +14537,26 @@ end;
 function TEERTable.TidySQLiteScript(const Script: string): string;
 var theLines: TStringList;
   i, emptyRun: integer;
-  Line: string;
+  Line, closingDelimiter: string;
+  inQuote: Boolean;
 begin
   Result:='';
   theLines:=TStringList.Create;
   try
     theLines.Text:=Script;
 
+    closingDelimiter:='';
     emptyRun:=0;
     for i:=0 to theLines.Count-1 do
     begin
-      Line:=TrimRight(theLines[i]);
+      Line:=theLines[i];
+      ScanSQLScriptLine(Trim(Line), closingDelimiter);
+      // Trailing spaces and blank lines are data while a quote stays open.
+      inQuote:=(closingDelimiter<>'') and (closingDelimiter<>'*/');
+      if not inQuote then
+        Line:=TrimRight(Line);
 
-      if(Line='')then
+      if (Line='') and not inQuote then
         inc(emptyRun)
       else
         emptyRun:=0;
