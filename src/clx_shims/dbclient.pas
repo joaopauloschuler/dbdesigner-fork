@@ -10,6 +10,7 @@ type
     FProviderName: string;
     FSourceDataSet: TDataSet;
     FCopyingProviderRows: Boolean;
+    FHasAppliedRows: Boolean;
     FTableName: string;
     FPrimaryKeyFields: string;
     FSourceSQL: string;
@@ -19,6 +20,7 @@ type
   protected
     procedure CreateFields; override;
     procedure DoBeforePost; override;
+    procedure InternalClose; override;
     // Delphi's TDataSetProvider resolved the change log of the client dataset
     // into UPDATE/INSERT/DELETE statements on the provider's connection;
     // TBufDataset itself only raises "ApplyRecUpdate not supported"
@@ -27,6 +29,7 @@ type
     procedure ApplyRecUpdate(UpdateKind: DB.TUpdateKind); override;
   public
     procedure Open; reintroduce;
+    procedure ApplyUpdates(MaxErrors: Integer); overload; override;
     property ProviderName: string read FProviderName write SetProviderName;
     property SourceTableName: string read FTableName;
   end;
@@ -138,6 +141,37 @@ begin
     SrcField := FSourceDataSet.FindField(Fields[i].FieldName);
     if SrcField <> nil then
       Fields[i].ProviderFlags := SrcField.ProviderFlags;
+  end;
+end;
+
+procedure TCustomClientDataSet.InternalClose;
+begin
+  inherited InternalClose;
+  FHasAppliedRows := False;
+end;
+
+procedure TCustomClientDataSet.ApplyUpdates(MaxErrors: Integer);
+const
+  PartialSave = 'Some changes were already saved. Copy any unsaved edits before using Cancel to reload the data.';
+begin
+  // FPC 3.2.2 clears each successful row's bookmark but keeps the entire
+  // change log if another row fails. Replaying a cleared bookmark can crash
+  // and discard the remaining edits. Leave the buffer available for copying.
+  if FHasAppliedRows then
+    raise EDatabaseError.Create(PartialSave);
+  try
+    inherited ApplyUpdates(MaxErrors);
+    // With MaxErrors = -1 the inherited method silently skips failed rows.
+    if not ManualMergeChangeLog and (ChangeCount <> 0) then
+      raise EDatabaseError.Create('One or more changes could not be saved.');
+    FHasAppliedRows := False;
+  except
+    on E: EDatabaseError do
+    begin
+      if FHasAppliedRows then
+        E.Message := E.Message + LineEnding + PartialSave;
+      raise;
+    end;
   end;
 end;
 
@@ -274,6 +308,7 @@ begin
     // (see the sqlexpr shim's ExecSQL / ExecuteDirect).
     if (Qry.Transaction <> nil) and TSQLTransaction(Qry.Transaction).Active then
       TSQLTransaction(Qry.Transaction).CommitRetaining;
+    FHasAppliedRows := True;
   finally
     Qry.Free;
   end;

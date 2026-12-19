@@ -197,6 +197,94 @@ begin
   CDS.ReadOnly := True;
 end;
 
+procedure CheckPartialSave(MaxErrors: Integer);
+const
+  Query = 'SELECT * FROM edits ORDER BY id';
+
+  procedure Check(OK: Boolean; const Reason: string);
+  begin
+    if not OK then
+    begin
+      WriteLn('FAIL: ', Reason);
+      Halt(1);
+    end;
+  end;
+
+  procedure ChangeValue(const Value: string);
+  begin
+    CDS.Edit;
+    CDS.FieldByName('val').AsString := Value;
+    CDS.Post;
+  end;
+
+  procedure ExpectFailure(Retry: Boolean);
+  begin
+    try
+      CDS.ApplyUpdates(MaxErrors);
+    except
+      on E: EDatabaseError do
+      begin
+        WriteLn('  rejected save: ', E.Message);
+        if Retry then
+          Check((Pos('copy', LowerCase(E.Message)) > 0) and (Pos('Cancel', E.Message) > 0),
+            'retry should explain how to recover unsaved edits');
+        Exit;
+      end;
+    end;
+    Check(False, 'failed save reported success');
+  end;
+
+  procedure CheckRows(const Expected: string);
+  begin
+    DS.SQL.Text := 'SELECT group_concat(val) FROM (' + Query + ')';
+    DS.Open;
+    Check(DS.Fields[0].AsString = Expected, 'expected saved values ' + Expected +
+      ', got ' + DS.Fields[0].AsString);
+    DS.Close;
+  end;
+
+begin
+  WriteLn('Testing partial save with ApplyUpdates(', MaxErrors, '):');
+  Conn.ExecuteDirect('DELETE FROM edits');
+  Conn.ExecuteDirect('INSERT INTO edits VALUES (1,''one''),(2,''two''),(3,''three'')');
+  CDS.ReadOnly := False;
+  DS.SQL.Text := Query;
+  CDS.Open;
+  ChangeValue('saved');
+  CDS.Next;
+  ChangeValue('three'); // UNIQUE violation after a successful write
+  ExpectFailure(False);
+  CheckRows('saved,two,three');
+  Check(CDS.Active and (CDS.ChangeCount > 0) and (CDS.FieldByName('val').AsString = 'three'),
+    'failed edit disappeared after partial save');
+
+  ChangeValue('fixed');
+  ExpectFailure(True);
+  CheckRows('saved,two,three');
+  Check(CDS.Active and (CDS.ChangeCount > 0) and (CDS.FieldByName('val').AsString = 'fixed'),
+    'retry discarded the corrected value');
+
+  // Cancel reloads the committed rows into a fresh buffer.
+  CDS.Close;
+  DS.SQL.Text := Query;
+  CDS.Open;
+  CDS.Next;
+  ChangeValue('fixed');
+  CDS.ApplyUpdates(MaxErrors);
+  Check(CDS.ChangeCount = 0, 'save after reload left pending changes');
+  CheckRows('saved,fixed,three');
+
+  // If the first write fails, the whole change log is still safe to retry.
+  ChangeValue('three');
+  ExpectFailure(False);
+  ChangeValue('retry');
+  CDS.ApplyUpdates(MaxErrors);
+  Check(CDS.ChangeCount = 0, 'save after first-row failure left pending changes');
+  CheckRows('saved,retry,three');
+  CDS.Close;
+  CDS.ReadOnly := True;
+end;
+
 procedure CheckRowIdentity;
 
   procedure CheckValues(const Expected: string; const TableName: string = 'pairs');
@@ -362,6 +450,7 @@ begin
     Conn.ExecuteDirect('CREATE TABLE dates ("CURRENT_DATE" VARCHAR(12) PRIMARY KEY, val VARCHAR(12))');
     Conn.ExecuteDirect('CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, val VARCHAR(12))');
     Conn.ExecuteDirect('CREATE TABLE history (id INT PRIMARY KEY, OLD_id INT, OLD_status VARCHAR(12))');
+    Conn.ExecuteDirect('CREATE TABLE edits (id INT PRIMARY KEY, val VARCHAR(12) UNIQUE)');
     WriteLn('Created customers table');
 
     // Insert data
@@ -443,6 +532,8 @@ begin
       CheckRowIdentity;
       CheckAutoIncKeys;
       CheckOldPrefixColumns;
+      CheckPartialSave(0);
+      CheckPartialSave(-1);
 
       DS.SQL.Text := 'SELECT * FROM nosuch';
       Failed := False;
