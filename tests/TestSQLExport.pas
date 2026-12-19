@@ -63,6 +63,10 @@ begin
 end;
 
 procedure TestModelRoundTrip(Source: TEERModel);
+const
+  ExpectedComments = 'C:\new\notes\'#13#10'More notes';
+  QueryPosition = 'SQL Commands/XML round trip';
+  ExpectedQuery = 'SELECT ''C:\new\notes'''#13#10'FROM productgroup';
 var
   TempFile: string;
   ProductGroup: TEERTable;
@@ -77,6 +81,7 @@ var
   var
     Reloaded: TEERModel;
     SavedTable: TEERTable;
+    QueryIndex: Integer;
   begin
     GroupNameColumn(ProductGroup).DefaultValue := ExpectedDefault;
     Source.SaveToFile(TempFile);
@@ -88,6 +93,12 @@ var
       Check(SavedTable <> nil, 'Missing productgroup after reload');
       Check(GroupNameColumn(SavedTable).DefaultValue = ExpectedDefault,
         'XML round trip changed default ' + ExpectedDefault);
+      Check(SavedTable.Comments = ExpectedComments,
+        'XML round trip changed backslashes or line breaks in table comments');
+      QueryIndex := Reloaded.GetStoredSQLCmdIndex(ct_SQLCmd, QueryPosition);
+      Check(QueryIndex >= 0, 'Missing stored query after reload');
+      Check(TStoredSQLCmd(Reloaded.StoredSQLCmds[QueryIndex]).SQLText = ExpectedQuery,
+        'XML round trip changed backslashes or line breaks in stored SQL');
     finally
       Reloaded.Free;
     end;
@@ -97,6 +108,8 @@ begin
   WriteLn('Testing model XML round trip');
   ProductGroup := TEERTable(Source.GetEERObjectByName(EERTable, 'productgroup'));
   Check(ProductGroup <> nil, 'Missing productgroup in example model');
+  ProductGroup.Comments := ExpectedComments;
+  Source.StoredSQLCmds.Add(TStoredSQLCmd.Create(ct_SQLCmd, QueryPosition, ExpectedQuery));
   TempFile := GetTempFileName(GetTempDir(False), 'dbd');
   try
     // Double decoding corrupts \a and can open a read-error dialog for \1.

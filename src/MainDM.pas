@@ -731,9 +731,6 @@ function TDMMain.DecodeXMLText(s: string): string;
 var i,j: integer;
     rs : String;
 begin
-  //our optimizatin can only insert single characters
-  s:=ReplaceString(s, '\n', #13#10);
-  
   SetLength(rs, Length(s));
 
   //Decode special Chars
@@ -754,6 +751,13 @@ begin
       else if (s[i+1] = 'k') then rs[j] := '<'
       else if (s[i+1] = 'g') then rs[j] := '>'
       else if (s[i+1] = '\') then rs[j] := '\'
+      // Decode \n here so an escaped backslash followed by n stays literal.
+      else if (s[i+1] = 'n') then
+      begin
+        rs[j] := #13;
+        inc(j);
+        rs[j] := #10;
+      end
       else
       begin
         rs[j]:= s[i];
