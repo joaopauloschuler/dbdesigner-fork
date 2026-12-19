@@ -153,7 +153,7 @@ implementation
 
 {$R *.lfm}
 
-uses DBConnSelect, MainDM, FmtBCD, SQLScriptUtils;
+uses DBConnSelect, MainDM, FmtBCD, SQLScriptUtils, SQLite3Dyn, StrUtils;
 
 procedure TDMDB.DataModuleCreate(Sender: TObject);
 begin
@@ -959,11 +959,140 @@ begin
   GetRecordsAsInsertsTSQLQuery:=inserts;
 end;
 
+function UseSQLiteSplitter(Conn: TSQLConnection): Boolean;
+begin
+  Result:=Conn.Connected and SameText(Conn.ConnectorType, 'SQLite3') and
+    Assigned(sqlite3_complete);
+end;
+
+// SQLDB prepares only the first statement. Let SQLite decide which
+// semicolons terminate it (in particular, keep CREATE TRIGGER intact).
+function NextSQLiteCommand(var Script: string; var Cursor: Integer): string;
+const
+  UTF8BOM = #$EF#$BB#$BF;
+var
+  Start, Stop: Integer;
+  AtLineStart, HasBOM: Boolean;
+  Quote: Char;
+  BlankTerminator: string;
+
+  function AtToken(const Token: string): Boolean;
+  begin
+    Result:=(Script[Cursor]=Token[1]) and (Copy(Script, Cursor, Length(Token))=Token);
+  end;
+
+  procedure FinishIfComplete(const Terminator: string);
+  var Candidate: string;
+  begin
+    if Start=0 then Exit;
+    Candidate:=Copy(Script, Start, Cursor-Start)+Terminator;
+    // SQLite accepts a UTF-8 BOM as whitespace, but sqlite3_complete
+    // can miss CREATE TRIGGER if a BOM precedes either keyword.
+    if HasBOM then Candidate:=StringReplace(Candidate, UTF8BOM, ' ', [rfReplaceAll]);
+    if sqlite3_complete(PAnsiChar(Candidate))=1 then
+    begin
+      Result:=TrimRight(Copy(Script, Start, Cursor-Start));
+      Start:=0;
+    end;
+  end;
+
+begin
+  Result:='';
+  Start:=0;
+  AtLineStart:=True;
+  HasBOM:=False;
+  // For a blank line, probe with TRIGGER; instead of just a semicolon.
+  // SQLite considers that complete after ordinary SQL, but incomplete
+  // after CREATE [TEMP] and within the trigger. Never execute the probe.
+  BlankTerminator:=#10'TRIGGER;';
+  while Cursor<=Length(Script) do
+  begin
+    case Script[Cursor] of
+      #9, #12, ' ': ;
+      #10, #13:
+        begin
+          if AtLineStart then FinishIfComplete(BlankTerminator);
+          // SQL.Text treats a lone CR as a line break too. SQLite needs
+          // an LF to terminate -- comments when checking the candidate.
+          if Script[Cursor]=#13 then
+          begin
+            if (Cursor<Length(Script)) and (Script[Cursor+1]=#10) then
+              Inc(Cursor)
+            else
+              Script[Cursor]:=#10;
+          end;
+          AtLineStart:=True;
+        end;
+      ';':
+        if Start<>0 then
+        begin
+          FinishIfComplete(';');
+          // Past the header, allow a blank line after the final END.
+          BlankTerminator:=#10';';
+        end;
+    else
+      begin
+        // The editor also accepts standalone // comment lines.
+        if AtLineStart and AtToken('//') then
+        begin
+          Script[Cursor]:='-';
+          Script[Cursor+1]:='-';
+        end;
+        AtLineStart:=False;
+        if AtToken('--') then
+        begin
+          while (Cursor<=Length(Script)) and not (Script[Cursor] in [#10, #13]) do
+            Inc(Cursor);
+          Continue;
+        end
+        else if AtToken('/*') then
+        begin
+          Stop:=PosEx('*/', Script, Cursor+2);
+          if Stop=0 then Stop:=Length(Script);
+          Cursor:=Stop+1;
+        end
+        else if AtToken(UTF8BOM) then
+        begin
+          HasBOM:=True;
+          Inc(Cursor, 2);
+        end
+        else
+        begin
+          // Consume trailing comments and empty statements too, so the
+          // caller can tell whether there is another command to execute.
+          if Result<>'' then Exit;
+          if Start=0 then Start:=Cursor;
+          // Skip quoted text without probing every semicolon in a value.
+          if Script[Cursor] in ['''', '"', '`', '['] then
+          begin
+            Quote:=Script[Cursor];
+            if Quote='[' then Quote:=']';
+            Cursor:=PosEx(Quote, Script, Cursor+1);
+            if Cursor=0 then Cursor:=Length(Script);
+          end;
+        end;
+      end;
+    end;
+    Inc(Cursor);
+  end;
+  // Submit unterminated input too, so syntax errors reach the caller.
+  if Start<>0 then Result:=TrimRight(Copy(Script, Start, Cursor-Start));
+end;
+
 function TDMDB.GetFirstSQLCmdFromScript(var cmds: String): String;
 var theCmdList: TStringList;
   cmd, closingDelimiter, trimmedLine: string;
   cmdComplete: Boolean;
+  Cursor: Integer;
 begin
+  if UseSQLiteSplitter(SQLConn) then
+  begin
+    Cursor:=1;
+    Result:=NextSQLiteCommand(cmds, Cursor);
+    Delete(cmds, 1, Cursor-1);
+    Exit;
+  end;
+
   theCmdList:=TStringList.Create;
   try
     theCmdList.Text:=cmds;
@@ -1014,15 +1143,23 @@ end;
 
 function TDMDB.ExecuteSQLCmdScript(cmds: String; Errors: TStrings = nil): integer;
 var ignoreScriptErrors: Boolean;
-  mRes, totalRowsAffected, RowsAffected: integer;
+  mRes, totalRowsAffected, RowsAffected, Cursor: integer;
+  cmd: string;
 begin
   ignoreScriptErrors:=False;
   totalRowsAffected:=0;
 
-  while(cmds<>'')do
+  Cursor:=1;
+  while Cursor<=Length(cmds) do
   begin
-    //Get first script and remove it from the cmds
-    OutputQry.SQL.Text:=GetFirstSQLCmdFromScript(cmds);
+    if UseSQLiteSplitter(SQLConn) then
+    begin
+      cmd:=NextSQLiteCommand(cmds, Cursor);
+      if cmd='' then Break;
+    end
+    else
+      cmd:=GetFirstSQLCmdFromScript(cmds);
+    OutputQry.SQL.Text:=cmd;
     try
       RowsAffected:=OutputQry.ExecSQL(True);
 
@@ -1035,7 +1172,7 @@ begin
           Errors.Add(Trim(OutputQry.SQL.Text)+#13#10+x.Message)
         else if(Not(ignoreScriptErrors))then
         begin
-          if(cmds='')then
+          if Cursor>Length(cmds) then
             MessageDlg(DMMain.GetTranslatedMessage('ERROR while executing Query: '+#13#10#13#10+'%s', 145,
               Trim(OutputQry.SQL.Text)+#13#10#13#10+
               x.Message), mtError, [mbOk], 0)

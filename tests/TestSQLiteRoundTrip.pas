@@ -350,6 +350,73 @@ begin
   DMDB.SQLConn.ExecuteDirect('DROP TABLE "O''Brien"');
 end;
 
+procedure TestSQLiteScriptCommands;
+var
+  Errors: TStringList;
+  SameLine, AfterComment: Integer;
+  SQL: string;
+
+  procedure CheckNotes(const Expected: string);
+  begin
+    DMDB.OutputQry.SQL.Text :=
+      'SELECT group_concat(note) FROM (SELECT note FROM notes ORDER BY rowid)';
+    DMDB.OutputQry.Open;
+    try
+      Check(DMDB.OutputQry.Fields[0].AsString = Expected,
+        'Expected "' + Expected + '", got "' + DMDB.OutputQry.Fields[0].AsString + '"');
+    finally
+      DMDB.OutputQry.Close;
+    end;
+  end;
+
+begin
+  WriteLn('Testing SQLite script commands');
+  DMDB.SQLConn.ExecuteDirect('CREATE TABLE notes(note TEXT)');
+  Errors := TStringList.Create;
+  try
+    SameLine := DMDB.ExecuteSQLCmdScript(
+      'INSERT INTO notes VALUES (''a;b''); INSERT INTO notes VALUES (''c'');', Errors);
+    AfterComment := DMDB.ExecuteSQLCmdScript(
+      'INSERT INTO notes VALUES (''d''); -- comment' + LineEnding +
+      'INSERT INTO notes VALUES (''e'');', Errors);
+    Check(Errors.Count = 0, Errors.Text);
+    Check((SameLine = 2) and (AfterComment = 2),
+      Format('Rows affected on one line: %d, with inline comment: %d', [SameLine, AfterComment]));
+    CheckNotes('a;b,c,d,e');
+
+    ExecuteScript('/* ; */ INSERT INTO notes VALUES (''f''); ; -- trailing ;' +
+      LineEnding + '/* comment; */' + LineEnding + '// last line');
+    ExecuteScript('-- no commands;');
+    CheckNotes('a;b,c,d,e,f');
+
+    SQL := 'SELECT ''one;two''; INSERT INTO notes VALUES (''ignored'');';
+    Check(DMDB.GetFirstSQLCmdFromScript(SQL) = 'SELECT ''one;two''', 'Expected first SELECT only');
+    Check(Trim(SQL) = 'INSERT INTO notes VALUES (''ignored'');', 'Missing script remainder');
+    SQL := 'SELECT 1; -- end' + LineEnding + '/* ; */;';
+    Check((DMDB.GetFirstSQLCmdFromScript(SQL) = 'SELECT 1') and (SQL = ''),
+      'Comments or empty statements left in script');
+
+    Check(DMDB.ExecuteSQLCmdScript('INSERT INTO missing VALUES (1); ' +
+      'INSERT INTO notes VALUES (''g'');', Errors) = 1, 'Expected one successful command');
+    Check((Errors.Count = 1) and (Pos('INSERT INTO missing', Errors[0]) > 0) and
+      (Pos('INSERT INTO notes', Errors[0]) = 0), 'Wrong script error: ' + Errors.Text);
+    CheckNotes('a;b,c,d,e,f,g');
+  finally
+    Errors.Free;
+  end;
+
+  DMDB.SQLConn.ExecuteDirect('CREATE TABLE events(id INTEGER)');
+  ExecuteScript('CREATE TEMP' + LineEnding + LineEnding +
+    '-- header'#13'TRIGGER log_event AFTER INSERT ON events BEGIN' + LineEnding +
+    'INSERT INTO notes VALUES (''first'');' + LineEnding + LineEnding +
+    'INSERT INTO notes VALUES (''second''); END; INSERT INTO notes VALUES (''ready'');');
+  CheckNotes('a;b,c,d,e,f,g,ready');
+  DMDB.SQLConn.ExecuteDirect('INSERT INTO events VALUES (1)');
+  CheckNotes('a;b,c,d,e,f,g,ready,first,second');
+  DMDB.SQLConn.ExecuteDirect('DROP TABLE events');
+  DMDB.SQLConn.ExecuteDirect('DROP TABLE notes');
+end;
+
 procedure TestInsertBooleans;
 begin
   DMDB.SQLConn.ExecuteDirect('CREATE TABLE flags(enabled BOOLEAN, disabled BOOLEAN, missing BOOLEAN)');
@@ -458,6 +525,7 @@ begin
     TestMultilineInserts;
     TestMultilineSQLiteDDL;
     TestScriptBoundaries;
+    TestSQLiteScriptCommands;
     TestInsertBooleans;
     TestInsertNumbers;
     TestInsertTargets;
