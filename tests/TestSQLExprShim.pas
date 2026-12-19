@@ -47,10 +47,12 @@ begin
 end;
 
 procedure CheckAutoIncKeys;
+var
+  RawQuery: SQLDB.TSQLQuery;
 
-  procedure CheckID(Expected: Integer);
+  procedure CheckID(Expected: Int64);
   begin
-    if CDS.EOF or (CDS.FieldByName('id').AsInteger <> Expected) then
+    if CDS.EOF or (CDS.FieldByName('id').AsLargeInt <> Expected) then
     begin
       WriteLn('FAIL: expected buffered id ', Expected, ', got ', CDS.FieldByName('id').AsString);
       Halt(1);
@@ -73,6 +75,23 @@ begin
   WriteLn('Testing client dataset with database-generated keys:');
   Conn.ExecuteDirect('INSERT INTO items VALUES (1,''one''),(2,''two''),(41,''mid''),(90,''last'')');
   CDS.ReadOnly := False;
+
+  // A stock SQLDB provider still supplies ftAutoInc. Exercise the client's
+  // handling of these fields independently of the SQLite shim's 64-bit IDs.
+  RawQuery := SQLDB.TSQLQuery.Create(nil);
+  try
+    RawQuery.Database := Conn;
+    RawQuery.SQL.Text := 'SELECT id,val FROM items WHERE id=41';
+    Prov.DataSet := RawQuery;
+    CDS.ProviderName := Prov.Name;
+    CDS.Open;
+    CheckID(41);
+    CDS.Close;
+  finally
+    Prov.DataSet := DS;
+    CDS.ProviderName := Prov.Name;
+    RawQuery.Free;
+  end;
 
   DS.SQL.Text := 'SELECT id,val FROM items WHERE id=2';
   CDS.Open;
@@ -101,6 +120,25 @@ begin
   CDS.Append;
   CDS.FieldByName('val').AsString := 'new';
   CDS.Post;
+  CDS.ApplyUpdates(0);
+  CDS.Close;
+  CheckRows('1:one,2:changed,90:last,91:new');
+
+  // The low 32 bits of this ROWID match a real row. Truncation would
+  // silently modify or delete id=1 instead of the selected record.
+  Conn.ExecuteDirect('INSERT INTO items VALUES (4294967297,''large'')');
+  DS.SQL.Text := 'SELECT id,val FROM items WHERE id=4294967297';
+  CDS.Open;
+  CheckID(4294967297);
+  CDS.Edit;
+  CDS.FieldByName('val').AsString := 'edited';
+  CDS.Post;
+  CDS.ApplyUpdates(0);
+  CDS.Close;
+  CheckRows('1:one,2:changed,90:last,91:new,4294967297:edited');
+  DS.SQL.Text := 'SELECT id,val FROM items WHERE id=4294967297';
+  CDS.Open;
+  CDS.Delete;
   CDS.ApplyUpdates(0);
   CDS.Close;
   CheckRows('1:one,2:changed,90:last,91:new');

@@ -55,6 +55,7 @@ type
     function GetSQLConnection: TSQLConnection;
     procedure SetSQLConnection(Value: TSQLConnection);
   protected
+    procedure InternalInitFieldDefs; override;
     procedure InternalClose; override;
   public
     procedure SetSchemaInfo(SchemaType: Integer; const SchemaObjectName, SchemaPattern: string); reintroduce;
@@ -326,6 +327,25 @@ begin
 end;
 
 { TSQLDataSet }
+
+procedure TSQLDataSet.InternalInitFieldDefs;
+var
+  i: Integer;
+begin
+  inherited InternalInitFieldDefs;
+  if (FieldCount <> 0) or (SQLConnection = nil) or
+    not SameText(SQLConnection.ConnectorType, 'SQLite3') then
+    Exit;
+
+  // SQLite ROWIDs are signed 64-bit. SQLDB reads ftAutoInc with
+  // sqlite3_column_int, truncating keys before the client sees them.
+  for i := 0 to FieldDefs.Count - 1 do
+    if FieldDefs[i].DataType = ftAutoInc then
+    begin
+      FieldDefs[i].DataType := ftLargeInt;
+      FieldDefs[i].Required := False; // SQLite generates an omitted key.
+    end;
+end;
 
 procedure TSQLDataSet.InternalClose;
 var
