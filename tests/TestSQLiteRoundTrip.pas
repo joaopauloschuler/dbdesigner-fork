@@ -120,6 +120,55 @@ begin
   DMDB.SQLConn.ExecuteDirect('DROP TABLE txt');
 end;
 
+procedure CheckInsertTarget(const SelectSQL, Target: string);
+var
+  Inserts: string;
+begin
+  WriteLn('Testing ', SelectSQL);
+  DMDB.OutputQry.SQL.Text := SelectSQL;
+  DMDB.OutputClientDataSet.Open;
+  try
+    Inserts := DMDB.GetRecordsAsInserts(SelectSQL, DMDB.OutputClientDataSet);
+    if DMDB.OutputQry.ParseSQL then
+      Check(DMDB.GetRecordsAsInserts('SELECT * FROM other', DMDB.OutputClientDataSet) = Inserts,
+        'Editing the SQL changed the target for buffered rows');
+  finally
+    DMDB.OutputClientDataSet.Close;
+  end;
+  Check(Pos('INSERT INTO ' + Target + '(', Inserts) = 1,
+    'Wrong INSERT target for ' + SelectSQL + LineEnding + Inserts);
+
+  DMDB.SQLConn.ExecuteDirect('DELETE FROM ' + Target);
+  ExecuteScript(Inserts);
+  DMDB.OutputQry.SQL.Text := 'SELECT id FROM ' + Target;
+  DMDB.OutputQry.Open;
+  try
+    Check(DMDB.OutputQry.Fields[0].AsInteger = 42, 'Failed to restore row in ' + Target);
+  finally
+    DMDB.OutputQry.Close;
+  end;
+end;
+
+procedure TestInsertTargets;
+begin
+  DMDB.SQLConn.ExecuteDirect('CREATE TABLE txt(id INTEGER PRIMARY KEY)');
+  DMDB.SQLConn.ExecuteDirect('INSERT INTO txt VALUES (42)');
+  CheckInsertTarget('SELECT * FROM txt', 'txt');
+  CheckInsertTarget('SELECT * FROM txt;', 'txt');
+  CheckInsertTarget('select * from'#9'  txt'#10'WHERE id = 42', 'txt');
+  CheckInsertTarget('SELECT * FROM'#13#10'  txt'#13#10'ORDER BY id', 'txt');
+  DMDB.SQLConn.ExecuteDirect('ALTER TABLE txt RENAME TO "some text"');
+  CheckInsertTarget('SELECT * FROM "some text" WHERE id = 42', '"some text"');
+  // Without provider table metadata the export must use the SQL text.
+  DMDB.OutputQry.ParseSQL := False;
+  try
+    CheckInsertTarget('SELECT * FROM "some text";', '"some text"');
+  finally
+    DMDB.OutputQry.ParseSQL := True;
+  end;
+  DMDB.SQLConn.ExecuteDirect('DROP TABLE "some text"');
+end;
+
 begin
   Application.Initialize;
   PromptDialogFunction := @TestPromptDialog;
@@ -134,6 +183,7 @@ begin
     DMDB.SQLConn.Open;
 
     TestInsertNulls;
+    TestInsertTargets;
 
     WriteLn('SUCCESS: SQLite round trips complete');
   except

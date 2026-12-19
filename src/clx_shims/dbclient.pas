@@ -27,6 +27,7 @@ type
   public
     procedure Open; reintroduce;
     property ProviderName: string read FProviderName write SetProviderName;
+    property SourceTableName: string read FTableName;
   end;
 
   TClientDataSet = class(TCustomClientDataSet)

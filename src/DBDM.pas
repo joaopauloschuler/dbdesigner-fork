@@ -806,15 +806,11 @@ function TDMDB.GetRecordsAsInserts(SQLCmd: string; theQry: TClientDataSet; limit
 var insertHeader, inserts, tablename, s: string;
   i, reccount: integer;
 begin
-  //Get Table name after FROM
-  //SQLCmd:=theQry.SQL.Text;
-  s:=Copy(SQLCmd, Pos('FROM ', UpperCase(SQLCmd))+5, Length(SQLCmd));
-  if(Pos(#13#10, s)>0)then
-    tablename:=Copy(s, 1, Pos(#13#10, s)-1);
-
-  if(Pos(' ', s)>0)then
-    tablename:=Copy(s, 1, Pos(' ', s)-1);
-
+  // Use the table SQLDB identified when fetching the rows. The editor
+  // may have changed since then. Fall back for buffers without metadata.
+  tablename:=theQry.SourceTableName;
+  if(tablename='')then
+    tablename:=SQLConn.GetStatementInfo(SQLCmd).TableName;
 
   //Build Fieldnames
   s:='INSERT INTO '+tablename+'(';
