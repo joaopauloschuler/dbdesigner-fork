@@ -8,7 +8,8 @@ program TestSQLiteRoundTrip;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  Interfaces, Classes, SysUtils, Forms, InterfaceBase, DB, MainDM, DBDM;
+  Interfaces, Classes, SysUtils, Forms, StdCtrls, InterfaceBase, DB,
+  MainDM, DBDM, DBEERDM, EERModel, EERDM;
 
 procedure Check(Condition: Boolean; const MessageText: string);
 begin
@@ -37,6 +38,75 @@ begin
     Check(Errors.Count = 0, Errors.Text);
   finally
     Errors.Free;
+  end;
+end;
+
+function ImportTables(ParentForm: TForm; const TableNames: string): TEERModel;
+var
+  Tables: TStringList;
+begin
+  Result := TEERModel.Create(ParentForm);
+  Result.Parent := ParentForm;
+  Tables := TStringList.Create;
+  try
+    Tables.CommaText := TableNames;
+    DMDBEER.EERSQLiteReverseEngineer(Result, nil, Tables, 3, True, False, nil,
+      TLabel.Create(ParentForm));
+  finally
+    Tables.Free;
+  end;
+end;
+
+function SQLiteDDL(Table: TEERTable): string;
+begin
+  Result := Table.GetSQLCreateCode(True, True, True, True, False, False, True,
+    True, False, False, False, False, False, 'SQLite');
+end;
+
+procedure TestCompositeForeignKey(const PrimaryKey, Target, Mapping, ChildValues: string);
+var
+  ParentForm: TForm;
+  Model: TEERModel;
+  ParentTable, ChildTable: TEERTable;
+  Relation: TEERRel;
+begin
+  WriteLn('Testing PRIMARY KEY', PrimaryKey, ' with REFERENCES parent', Target);
+  DMDB.SQLConn.ExecuteDirect('CREATE TABLE parent(a INTEGER, b INTEGER, c INTEGER, ' +
+    'PRIMARY KEY' + PrimaryKey + ')');
+  DMDB.SQLConn.ExecuteDirect('CREATE TABLE child(x INTEGER, y INTEGER, z INTEGER, ' +
+    'FOREIGN KEY(x,y,z) REFERENCES parent' + Target + ')');
+  ParentForm := TForm.Create(nil);
+  try
+    Model := ImportTables(ParentForm, 'parent,child');
+    ParentTable := TEERTable(Model.GetEERObjectByName(EERTable, 'parent'));
+    ChildTable := TEERTable(Model.GetEERObjectByName(EERTable, 'child'));
+    Check((ParentTable <> nil) and (ChildTable <> nil), 'Missing imported table');
+    Check(ChildTable.RelEnd.Count = 1, 'Expected one foreign key');
+    Relation := TEERRel(ChildTable.RelEnd[0]);
+    Check(Relation.FKFields.CommaText = Mapping, 'Wrong foreign key mapping: ' +
+      Relation.FKFields.CommaText);
+    Check(ChildTable.Columns.Count = 3, 'Import added unexpected child columns');
+
+    DMDB.SQLConn.ExecuteDirect('DROP TABLE child');
+    DMDB.SQLConn.ExecuteDirect('DROP TABLE parent');
+    ExecuteScript(SQLiteDDL(ParentTable));
+    ExecuteScript(SQLiteDDL(ChildTable));
+    DMDB.SQLConn.ExecuteDirect('INSERT INTO parent(a,b,c) VALUES (1,2,3)');
+    DMDB.SQLConn.ExecuteDirect('INSERT INTO child(x,y,z) VALUES ' + ChildValues);
+    DMDB.OutputQry.SQL.Text :=
+      'SELECT (SELECT COUNT(*) FROM pragma_foreign_key_list(''child'')), ' +
+      '(SELECT COUNT(*) FROM pragma_foreign_key_check(''child''))';
+    DMDB.OutputQry.Open;
+    try
+      Check(DMDB.OutputQry.Fields[0].AsInteger = 3, 'Incomplete exported foreign key');
+      Check(DMDB.OutputQry.Fields[1].AsInteger = 0, 'Exported foreign key rejected matching row');
+    finally
+      DMDB.OutputQry.Close;
+    end;
+    DMDB.SQLConn.ExecuteDirect('DROP TABLE child');
+    DMDB.SQLConn.ExecuteDirect('DROP TABLE parent');
+  finally
+    ParentForm.Free;
   end;
 end;
 
@@ -177,6 +247,9 @@ begin
     DMMain := TDMMain.Create(Application);
     DMMain.SettingsPath := ExtractFilePath(Application.ExeName) + 'Data' + PathDelim;
     DMMain.ProgName := 'DBDesignerFork';
+    DMMain.LoadLanguageFromIniFile;
+    DMMain.LoadTranslatedMessages;
+    DMEER := TDMEER.Create(Application);
     DMDB := TDMDB.Create(Application);
     DMDB.SQLConn.DriverName := 'SQLite';
     DMDB.SQLConn.Params.Values['Database'] := ':memory:';
@@ -184,6 +257,9 @@ begin
 
     TestInsertNulls;
     TestInsertTargets;
+    TestCompositeForeignKey('(a,b,c)', '', 'a=x,b=y,c=z', '(1,2,3)');
+    TestCompositeForeignKey('(c,a,b)', '', 'c=x,a=y,b=z', '(3,1,2)');
+    TestCompositeForeignKey('(c,a,b)', '(b,c,a)', 'b=x,c=y,a=z', '(2,3,1)');
 
     WriteLn('SUCCESS: SQLite round trips complete');
   except

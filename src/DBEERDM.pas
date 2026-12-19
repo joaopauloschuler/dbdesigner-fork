@@ -1259,7 +1259,7 @@ var EERModel: TEERModel;
   theRel: TEERRel;
   sqlcmd, quotedName, DeclType, DatatypeParams, DefVal,
     prevIndex, fkId, pkColName, fkColName: string;
-  pkCount, pkColCount: integer;
+  pkColCount: integer;
 begin
   EERModel:=theModel;
 
@@ -1457,10 +1457,13 @@ begin
         theTable:=TEERTable(DbTables[i]);
         quotedName:=StringReplace(theTable.ObjName, '''', '''''', [rfReplaceAll]);
 
-        DMDB.SchemaSQLQuery.SQL.Text:='SELECT id AS fkid, seq AS fkseq, '+
-          '"table" AS reftable, "from" AS fromcol, "to" AS tocol, '+
-          'on_update, on_delete FROM pragma_foreign_key_list('''+quotedName+''') '+
-          'ORDER BY id, seq';
+        // REFERENCES parent omits "to". Match the zero-based FK sequence
+        // to the one-based PK position, which can differ from column order.
+        DMDB.SchemaSQLQuery.SQL.Text:='SELECT fk.id AS fkid, fk."table" AS reftable, '+
+          'fk."from" AS fromcol, COALESCE(fk."to", '+
+          '(SELECT name FROM pragma_table_info(fk."table") WHERE pk=fk.seq+1)) AS tocol, '+
+          'fk.on_update, fk.on_delete FROM pragma_foreign_key_list('''+quotedName+''') fk '+
+          'ORDER BY fk.id, fk.seq';
         DMDB.SchemaSQLQuery.Open;
         while(Not(DMDB.SchemaSQLQuery.EOF))do
         begin
@@ -1488,27 +1491,11 @@ begin
 
           //Build PK - FK Mapping
           AllFKColsArePK:=True;
-          pkCount:=0;
           while(Not(DMDB.SchemaSQLQuery.EOF))and
             (DMDB.SchemaSQLQuery.FieldByName('fkid').AsString=fkId)do
           begin
             fkColName:=DMDB.SchemaSQLQuery.FieldByName('fromcol').AsString;
-            pkColName:='';
-            if(Not(DMDB.SchemaSQLQuery.FieldByName('tocol').IsNull))then
-              pkColName:=DMDB.SchemaSQLQuery.FieldByName('tocol').AsString;
-            //"to" is NULL when the FK references the parent's PK implicitly:
-            //take the parent's PK columns in order
-            if(pkColName='')then
-              for j:=0 to parentTbl.Columns.Count-1 do
-                if(TEERColumn(parentTbl.Columns[j]).PrimaryKey)then
-                begin
-                  if(pkCount=DMDB.SchemaSQLQuery.FieldByName('fkseq').AsInteger)then
-                  begin
-                    pkColName:=TEERColumn(parentTbl.Columns[j]).ColName;
-                    break;
-                  end;
-                  inc(pkCount);
-                end;
+            pkColName:=DMDB.SchemaSQLQuery.FieldByName('tocol').AsString;
 
             theRel.FKFields.Add(pkColName+'='+fkColName);
             theRel.FKFieldsComments.Add('');
