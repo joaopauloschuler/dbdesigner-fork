@@ -197,25 +197,92 @@ begin
   CDS.ReadOnly := True;
 end;
 
-procedure CheckPartialSave(MaxErrors: Integer);
+procedure Check(OK: Boolean; const Reason: string);
+begin
+  if not OK then
+  begin
+    WriteLn('FAIL: ', Reason);
+    Halt(1);
+  end;
+end;
+
+procedure ChangeValue(const Value: string);
+begin
+  CDS.Edit;
+  CDS.FieldByName('val').AsString := Value;
+  CDS.Post;
+end;
+
+procedure CheckZeroRowWrites;
 const
-  Query = 'SELECT * FROM edits ORDER BY id';
+  Query = 'SELECT * FROM ignored ORDER BY id';
 
-  procedure Check(OK: Boolean; const Reason: string);
+  procedure ExpectNoRows(const Operation: string);
   begin
-    if not OK then
-    begin
-      WriteLn('FAIL: ', Reason);
-      Halt(1);
+    try
+      CDS.ApplyUpdates(0);
+    except
+      on E: EDatabaseError do
+      begin
+        WriteLn('  rejected ', Operation, ': ', E.Message);
+        Check(Pos('no rows', LowerCase(E.Message)) > 0, 'expected a zero-row error for ' + Operation);
+        Check(CDS.Active and (CDS.ChangeCount = 1), 'lost pending ' + Operation);
+        Exit;
+      end;
     end;
+    Check(False, Operation + ' reported success');
   end;
 
-  procedure ChangeValue(const Value: string);
-  begin
-    CDS.Edit;
-    CDS.FieldByName('val').AsString := Value;
-    CDS.Post;
-  end;
+begin
+  WriteLn('Testing zero-row writes:');
+  Conn.ExecuteDirect('INSERT INTO ignored VALUES (1,''one''),(2,''two'')');
+  CDS.ReadOnly := False;
+  DS.SQL.Text := Query;
+  CDS.Open;
+  Writer.ExecuteDirect('DELETE FROM ignored WHERE id=1');
+  ChangeValue('edited');
+  ExpectNoRows('stale update');
+  Check(CDS.FieldByName('val').AsString = 'edited', 'lost stale edit');
+  // The failed statement must release the write lock and allow a retry.
+  Writer.ExecuteDirect('INSERT INTO ignored VALUES (1,''one'')');
+  CDS.ApplyUpdates(0);
+  Check(CDS.ChangeCount = 0, 'retry of stale update failed');
+  CDS.Close;
+  CDS.Open;
+  Check(CDS.FieldByName('val').AsString = 'edited', 'retried update did not persist');
+
+  // SQLite counts a matched UPDATE even when the value stays the same.
+  ChangeValue('edited');
+  Check(CDS.ChangeCount = 1, 'unchanged update was not buffered');
+  CDS.ApplyUpdates(0);
+  Check(CDS.ChangeCount = 0, 'matched update left pending changes');
+
+  ChangeValue('two');
+  ExpectNoRows('ignored update');
+  CDS.Close;
+  CDS.Open;
+  Check(CDS.FieldByName('val').AsString = 'edited', 'unexpected value after ignored update');
+  CDS.Append;
+  CDS.FieldByName('id').AsInteger := 3;
+  CDS.FieldByName('val').AsString := 'two';
+  CDS.Post;
+  ExpectNoRows('ignored insert');
+  ChangeValue('three');
+  CDS.ApplyUpdates(0);
+  Check(CDS.ChangeCount = 0, 'corrected insert left pending changes');
+  CDS.Close;
+  CDS.Open;
+  Check(CDS.RecordCount = 3, 'corrected insert did not persist');
+  Writer.ExecuteDirect('DELETE FROM ignored WHERE id=1');
+  CDS.Delete;
+  ExpectNoRows('stale delete');
+  CDS.Close;
+  CDS.ReadOnly := True;
+end;
+
+procedure CheckPartialSave(MaxErrors: Integer; const TableName: string = 'edits');
+var
+  Query: string;
 
   procedure ExpectFailure(Retry: Boolean);
   begin
@@ -244,9 +311,10 @@ const
   end;
 
 begin
-  WriteLn('Testing partial save with ApplyUpdates(', MaxErrors, '):');
-  Conn.ExecuteDirect('DELETE FROM edits');
-  Conn.ExecuteDirect('INSERT INTO edits VALUES (1,''one''),(2,''two''),(3,''three'')');
+  WriteLn('Testing partial save on ', TableName, ' with ApplyUpdates(', MaxErrors, '):');
+  Query := 'SELECT * FROM ' + TableName + ' ORDER BY id';
+  Conn.ExecuteDirect('DELETE FROM ' + TableName);
+  Conn.ExecuteDirect('INSERT INTO ' + TableName + ' VALUES (1,''one''),(2,''two''),(3,''three'')');
   CDS.ReadOnly := False;
   DS.SQL.Text := Query;
   CDS.Open;
@@ -451,6 +519,7 @@ begin
     Conn.ExecuteDirect('CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, val VARCHAR(12))');
     Conn.ExecuteDirect('CREATE TABLE history (id INT PRIMARY KEY, OLD_id INT, OLD_status VARCHAR(12))');
     Conn.ExecuteDirect('CREATE TABLE edits (id INT PRIMARY KEY, val VARCHAR(12) UNIQUE)');
+    Conn.ExecuteDirect('CREATE TABLE ignored (id INT PRIMARY KEY, val VARCHAR(12) UNIQUE ON CONFLICT IGNORE)');
     WriteLn('Created customers table');
 
     // Insert data
@@ -534,6 +603,9 @@ begin
       CheckOldPrefixColumns;
       CheckPartialSave(0);
       CheckPartialSave(-1);
+      CheckZeroRowWrites;
+      CheckPartialSave(0, 'ignored');
+      CheckPartialSave(-1, 'ignored');
 
       DS.SQL.Text := 'SELECT * FROM nosuch';
       Failed := False;

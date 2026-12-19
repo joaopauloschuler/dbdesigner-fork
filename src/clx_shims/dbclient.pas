@@ -304,6 +304,16 @@ begin
     if (Qry.Transaction <> nil) and not TSQLTransaction(Qry.Transaction).Active then
       TSQLTransaction(Qry.Transaction).StartTransaction;
     Qry.ExecSQL;
+    // SQLite counts even unchanged matches. Zero means the original row
+    // disappeared or SQLite ignored the write (e.g. ON CONFLICT IGNORE).
+    if (Conn is TSQLConnector) and SameText(TSQLConnector(Conn).ConnectorType, 'SQLite3') and
+      (Qry.RowsAffected = 0) then
+    begin
+      if Qry.Transaction <> nil then
+        TSQLTransaction(Qry.Transaction).RollbackRetaining;
+      raise EDatabaseError.Create('This change affected no rows in ' + FTableName +
+        '. The original row may be missing or SQLite may have ignored the write.');
+    end;
     // dbExpress auto-committed; SQLDB keeps the statement in the transaction
     // (see the sqlexpr shim's ExecSQL / ExecuteDirect).
     if (Qry.Transaction <> nil) and TSQLTransaction(Qry.Transaction).Active then
