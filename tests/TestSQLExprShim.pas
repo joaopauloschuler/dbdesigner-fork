@@ -379,7 +379,7 @@ var
       begin
         WriteLn('  rejected save: ', E.Message);
         if Retry then
-          Check((Pos('copy', LowerCase(E.Message)) > 0) and (Pos('Cancel', E.Message) > 0),
+          Check((Pos('copy', LowerCase(E.Message)) > 0) and (Pos('Discard Changes', E.Message) > 0),
             'retry should explain how to recover unsaved edits');
         Exit;
       end;
@@ -418,7 +418,7 @@ begin
   Check(CDS.Active and (CDS.ChangeCount > 0) and (CDS.FieldByName('val').AsString = 'fixed'),
     'retry discarded the corrected value');
 
-  // Cancel reloads the committed rows into a fresh buffer.
+  // Discard Changes reloads the committed rows into a fresh buffer.
   CDS.Close;
   DS.SQL.Text := Query;
   CDS.Open;

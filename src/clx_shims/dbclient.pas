@@ -174,7 +174,7 @@ end;
 
 procedure TCustomClientDataSet.ApplyUpdates(MaxErrors: Integer);
 const
-  PartialSave = 'Some changes were already saved. Copy any unsaved edits before using Cancel to reload the data.';
+  PartialSave = 'Some changes were already saved. Copy any unsaved edits before using Discard Changes to reload the data.';
 begin
   // FPC 3.2.2 clears each successful row's bookmark but keeps the entire
   // change log if another row fails. Replaying a cleared bookmark can crash
