@@ -9,6 +9,8 @@ type
   private
     FProviderName: string;
     FSourceDataSet: TDataSet;
+    FSourceConnection: TDatabase;
+    FSourceSession: IInterface;
     FCopyingProviderRows: Boolean;
     FHasAppliedRows: Boolean;
     FTableName: string;
@@ -17,6 +19,7 @@ type
     procedure SetProviderName(const Value: string);
     function FindProviderDataSet: TDataSet;
     procedure CopyProviderFlags;
+    procedure CheckSourceConnection;
   protected
     procedure CreateFields; override;
     procedure DoBeforePost; override;
@@ -42,7 +45,7 @@ type
 
 implementation
 
-uses Provider, FPSQLScanner, SQLDB, StrUtils;
+uses Provider, FPSQLScanner, SqlExpr, SQLDB, StrUtils;
 
 type
   // Access to the protected TableName of the source query.
@@ -123,6 +126,9 @@ begin
   FPrimaryKeyFields := '';
   if not (FSourceDataSet is TCustomSQLQuery) then
     Exit;
+  FSourceConnection := TCustomSQLQuery(FSourceDataSet).Database;
+  if FSourceConnection is SqlExpr.TSQLConnection then
+    FSourceSession := SqlExpr.TSQLConnection(FSourceConnection).SessionToken;
   FTableName := TSQLQueryAccess(FSourceDataSet).TableName;
   // SQLDB marks even a partial key with pfInKey. Keep the full definition
   // with the buffered rows, since the source query may close or be reused.
@@ -148,6 +154,22 @@ procedure TCustomClientDataSet.InternalClose;
 begin
   inherited InternalClose;
   FHasAppliedRows := False;
+  FSourceConnection := nil;
+  FSourceSession := nil;
+end;
+
+procedure TCustomClientDataSet.CheckSourceConnection;
+begin
+  // The provider query may have been reused since the fetch. Its SQL text
+  // can change, but writes must still go to the original live connection.
+  if (FSourceConnection <> nil) and
+    ((FSourceDataSet = nil) or (FindProviderDataSet <> FSourceDataSet) or
+     (TCustomSQLQuery(FSourceDataSet).Database <> FSourceConnection) or
+     not FSourceConnection.Connected or
+     ((FSourceConnection is SqlExpr.TSQLConnection) and
+      (SqlExpr.TSQLConnection(FSourceConnection).SessionToken <> FSourceSession))) then
+    raise EDatabaseError.Create('The database connection has changed or closed. ' +
+      'Copy your unsaved edits before using Discard Changes to reload the data.');
 end;
 
 procedure TCustomClientDataSet.ApplyUpdates(MaxErrors: Integer);
@@ -159,6 +181,9 @@ begin
   // and discard the remaining edits. Leave the buffer available for copying.
   if FHasAppliedRows then
     raise EDatabaseError.Create(PartialSave);
+  // With a nonzero error allowance TBufDataset can swallow row errors.
+  if (MaxErrors <> 0) and ((ChangeCount <> 0) or Modified) then
+    CheckSourceConnection;
   try
     inherited ApplyUpdates(MaxErrors);
     // With MaxErrors = -1 the inherited method silently skips failed rows.
@@ -241,6 +266,7 @@ var
   end;
 
 begin
+  CheckSourceConnection;
   if not (FSourceDataSet is TCustomSQLQuery) then
     raise EDatabaseError.Create('Cannot apply changes: the result is not bound to a SQL query.');
   Src := TCustomSQLQuery(FSourceDataSet);
@@ -400,8 +426,7 @@ begin
     Exit;
 
   // If we have a provider, resolve the source dataset before opening
-  if (FSourceDataSet = nil) and (FProviderName <> '') then
-    FSourceDataSet := FindProviderDataSet;
+  FSourceDataSet := FindProviderDataSet;
 
   if FSourceDataSet = nil then
   begin

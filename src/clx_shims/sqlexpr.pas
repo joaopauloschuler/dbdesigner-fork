@@ -28,10 +28,13 @@ type
     FVendorLib: string;
     FTableScope: TTableScopes;
     FActiveStatements: Integer;
+    FSessionToken: IInterface;
     procedure SetDriverNameEx(const Value: string);
     procedure UpdateConnectorType;
     procedure ApplyParamsToConnection;
     function MySQLRealConnectError: string;
+  protected
+    procedure DoInternalConnect; override;
   public
     constructor Create(AOwner: TComponent); override;
     procedure Open;
@@ -39,6 +42,7 @@ type
     procedure ExecuteDirect(const ASQL: string); reintroduce;
     procedure ReleaseIdleTransaction;
     property ActiveStatements: Integer read FActiveStatements;
+    property SessionToken: IInterface read FSessionToken;
   published
     property DriverName: string read FDriverName write SetDriverNameEx;
     property GetDriverFunc: string read FGetDriverFunc write FGetDriverFunc;
@@ -165,6 +169,15 @@ procedure TSQLConnection.SetDriverNameEx(const Value: string);
 begin
   FDriverName := Value;
   UpdateConnectorType;
+end;
+
+procedure TSQLConnection.DoInternalConnect;
+begin
+  inherited DoInternalConnect;
+  // Buffered results can outlive a physical connection. Give each successful
+  // connect a distinct identity that clients can retain without keeping the
+  // connection itself (or its credentials) alive.
+  FSessionToken := TInterfacedObject.Create;
 end;
 
 procedure TSQLConnection.UpdateConnectorType;

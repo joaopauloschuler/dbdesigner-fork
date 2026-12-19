@@ -9,6 +9,9 @@ uses
   SqlExpr,  // Our shim!
   DBClient, Provider;  // TClientDataSet / TDataSetProvider shims
 
+const
+  CreateSharedTable = 'CREATE TABLE shared (id INTEGER PRIMARY KEY, val VARCHAR(12))';
+
 var
   Conn: SqlExpr.TSQLConnection;  // Our shim TSQLConnection
   DS: SqlExpr.TSQLDataSet;       // Our shim TSQLDataSet
@@ -211,6 +214,89 @@ begin
   CDS.Edit;
   CDS.FieldByName('val').AsString := Value;
   CDS.Post;
+end;
+
+procedure CheckConnectionChanges;
+const
+  Query = 'SELECT * FROM shared WHERE id=1';
+
+  procedure ExpectRejected(const Stage: string; MaxErrors: Integer = 0);
+  begin
+    try
+      CDS.ApplyUpdates(MaxErrors);
+    except
+      on E: EDatabaseError do
+      begin
+        WriteLn('  rejected save ', Stage, ': ', E.Message);
+        Check((Pos('copy', LowerCase(E.Message)) > 0) and (Pos('Discard Changes', E.Message) > 0),
+          'missing recovery instructions ' + Stage);
+        Check(CDS.Active and (CDS.ChangeCount = 1) and (CDS.FieldByName('val').AsString = 'edited'),
+          'lost pending edit ' + Stage);
+        Exit;
+      end;
+    end;
+    Check(False, 'saved a stale edit ' + Stage);
+  end;
+
+  procedure CheckValue(const Expected: string);
+  begin
+    DS.SQL.Text := Query;
+    DS.Open;
+    Check(DS.FieldByName('val').AsString = Expected, 'expected ' + Expected +
+      ', got ' + DS.FieldByName('val').AsString);
+    DS.Close;
+  end;
+
+begin
+  WriteLn('Testing buffered edits after connection changes:');
+  Conn.ExecuteDirect('INSERT INTO shared VALUES (1,''first'')');
+  CDS.ReadOnly := False;
+  DS.SQL.Text := Query;
+  CDS.Open;
+  ChangeValue('edited');
+
+  // The same connection component can now point at an unrelated database
+  // with an identical table and primary key.
+  Conn.Close;
+  Conn.Params.Values['Database'] := ':memory:';
+  Conn.Open;
+  Conn.ExecuteDirect(CreateSharedTable);
+  Conn.ExecuteDirect('INSERT INTO shared VALUES (1,''second'')');
+  ExpectRejected('after switching databases');
+  CheckValue('second');
+
+  // Discard Changes reloads the result. Reusing the source query on this
+  // same connection must not invalidate the newly loaded buffer.
+  CDS.Close;
+  CDS.Open;
+  Check(CDS.FieldByName('val').AsString = 'second', 'reload did not fetch the second database');
+  ChangeValue('fresh');
+  DS.SQL.Text := 'SELECT 1';
+  CDS.ApplyUpdates(0);
+  Check(CDS.ChangeCount = 0, 'fresh edit left pending changes');
+  CDS.Close;
+  CheckValue('fresh');
+
+  Conn.Close;
+  Conn.Params.Values['Database'] := DBPath;
+  Conn.Open;
+  CheckValue('first');
+  CDS.Open;
+  ChangeValue('edited');
+  Prov.DataSet := nil;
+  ExpectRejected('after detaching the provider');
+  Prov.DataSet := DS;
+  DS.SQLConnection := Writer;
+  ExpectRejected('after changing the provider connection', -1);
+  DS.SQLConnection := Conn;
+  Conn.Close;
+  ExpectRejected('while disconnected');
+  Check(not Conn.Connected, 'applying stale edits reopened the connection');
+  Conn.Connected := True;
+  ExpectRejected('after reconnecting to the same database');
+  CheckValue('first');
+  CDS.Close;
+  CDS.ReadOnly := True;
 end;
 
 procedure CheckZeroRowWrites;
@@ -520,6 +606,7 @@ begin
     Conn.ExecuteDirect('CREATE TABLE history (id INT PRIMARY KEY, OLD_id INT, OLD_status VARCHAR(12))');
     Conn.ExecuteDirect('CREATE TABLE edits (id INT PRIMARY KEY, val VARCHAR(12) UNIQUE)');
     Conn.ExecuteDirect('CREATE TABLE ignored (id INT PRIMARY KEY, val VARCHAR(12) UNIQUE ON CONFLICT IGNORE)');
+    Conn.ExecuteDirect(CreateSharedTable);
     WriteLn('Created customers table');
 
     // Insert data
@@ -606,6 +693,7 @@ begin
       CheckZeroRowWrites;
       CheckPartialSave(0, 'ignored');
       CheckPartialSave(-1, 'ignored');
+      CheckConnectionChanges;
 
       DS.SQL.Text := 'SELECT * FROM nosuch';
       Failed := False;
