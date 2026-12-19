@@ -2055,6 +2055,7 @@ var Pint: ^Integer;
   pos: integer;
   theModel: TEERModel;
   theEERObj: TEERObj;
+  NewQueryForm: Boolean;
 begin
   //Catch UserDefined Msg
   Result := False;
@@ -2084,10 +2085,9 @@ begin
     begin
       //Only one table editor at the same time
       EditorQueryForm:=TEditorQueryForm(DMMain.GetFormByName('EditorTableDataForm'));
-      if(EditorQueryForm=nil)then
-        EditorQueryForm:=TEditorQueryForm.Create(self)
-      else
-        EditorQueryForm.ApplyChanges;
+      NewQueryForm:=EditorQueryForm=nil;
+      if NewQueryForm then
+        EditorQueryForm:=TEditorQueryForm.Create(self);
 
       if(EditorQueryForm.SetTable(QCustomEvent_data(QCustomEventH(Event))))then
       begin
@@ -2101,7 +2101,7 @@ begin
         except
         end;
       end
-      else
+      else if NewQueryForm then
         EditorQueryForm.Free;
     end;
 
