@@ -961,25 +961,54 @@ end;
 
 function TDMDB.GetFirstSQLCmdFromScript(var cmds: String): String;
 var theCmdList: TStringList;
-  cmd: string;
-  delimCount: integer;
-  cmdComplete, delimOpen, commentLine: Boolean;
+  cmd, closingDelimiter, trimmedLine: string;
+  cmdComplete, commentLine: Boolean;
+
+  // Track only whether the end of the line is inside quotes or a block
+  // comment. A doubled quote closes and immediately reopens the literal.
+  procedure ScanLine(const Line: string);
+  var i: Integer;
+  begin
+    i:=1;
+    while i<=Length(Line) do
+    begin
+      if closingDelimiter<>'' then
+      begin
+        if (Line[i]=closingDelimiter[1]) and
+          (Copy(Line, i, Length(closingDelimiter))=closingDelimiter) then
+        begin
+          Inc(i, Length(closingDelimiter)-1);
+          closingDelimiter:='';
+        end;
+      end
+      else
+        case Line[i] of
+          '''', '"', '`': closingDelimiter:=Line[i];
+          '[': closingDelimiter:=']';
+          '-': if Copy(Line, i, 2)='--' then Break;
+          '/': if Copy(Line, i, 2)='/*' then
+            begin
+              closingDelimiter:='*/';
+              Inc(i);
+            end;
+        end;
+      Inc(i);
+    end;
+  end;
+
 begin
   theCmdList:=TStringList.Create;
   try
     theCmdList.Text:=cmds;
     cmd:='';
     cmdComplete:=False;
-    delimOpen:=False;
+    closingDelimiter:='';
 
     while(theCmdList.Count>0)and(Not(cmdComplete))do
     begin
-      commentLine:=False;
-
-      if(Not(delimOpen))then
-        if(Copy(Trim(theCmdList[0]), 1, 2)='//')or
-          (Copy(Trim(theCmdList[0]), 1, 2)='--')then
-          commentLine:=True;
+      trimmedLine:=Trim(theCmdList[0]);
+      commentLine:=(closingDelimiter='') and
+        ((Copy(trimmedLine, 1, 2)='//') or (Copy(trimmedLine, 1, 2)='--'));
 
       if(Not(commentLine))then
       begin
@@ -988,23 +1017,18 @@ begin
           cmd:=cmd+#13#10;
         cmd:=cmd+theCmdList[0];
 
-        delimCount:=DMMain.GetSubStringCountInString(theCmdList[0], '''');
-        if(delimCount mod 2=1)then
-          delimOpen:=Not(delimOpen);
+        ScanLine(theCmdList[0]);
 
-        //Check if this is the last cmd
-        if(theCmdList.Count>1)then
-          if((Copy(Trim(theCmdList[1]), 1, 1)='')and(Not(delimOpen)))then
-            cmdComplete:=True;
-
-        if(Copy(Trim(theCmdList[0]), Length(Trim(theCmdList[0])), 1)=';')then
-          cmdComplete:=True;
+        // Blank lines and trailing semicolons are data inside a literal.
+        if closingDelimiter='' then
+          cmdComplete:=((theCmdList.Count>1) and (Trim(theCmdList[1])='')) or
+            (Copy(trimmedLine, Length(trimmedLine), 1)=';');
       end;
 
       theCmdList.Delete(0);
 
       //Delete all empty lines till next cmd or Clear List
-      if(theCmdList.Count>0)then
+      if (closingDelimiter='') and (theCmdList.Count>0) then
       begin
         while(trim(theCmdList[0])='')and(theCmdList.Count>1)do
           theCmdList.Delete(0);
@@ -1016,7 +1040,7 @@ begin
     end;
 
     //Remove trailing ;
-    if(Copy(trim(cmd), Length(trim(cmd)), 1)=';')then
+    if (closingDelimiter='') and (Copy(trim(cmd), Length(trim(cmd)), 1)=';') then
       cmd:=Copy(trim(cmd), 1, Length(trim(cmd))-1);
 
     GetFirstSQLCmdFromScript:=cmd;

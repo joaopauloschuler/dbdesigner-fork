@@ -271,6 +271,41 @@ begin
   Replay('GetRecordsAsInsertsTSQLQuery', QueryInserts);
 end;
 
+procedure TestMultilineInserts;
+const
+  Note = 'O''Brien' + LineEnding + LineEnding + '  ' + LineEnding +
+    '-- still text' + LineEnding + '// also text;' + LineEnding +
+    'INSERT INTO notes VALUES (9, NULL);' + LineEnding + 'end';
+begin
+  DMDB.SQLConn.ExecuteDirect('CREATE TABLE notes(id INTEGER PRIMARY KEY, note TEXT)');
+  DMDB.SQLConn.ExecuteDirect('INSERT INTO notes VALUES (1, ' + QuotedStr(Note) +
+    '), (2, ''next'')');
+  CheckInsertRow('notes', 'id = 1 AND note = ' + QuotedStr(Note) +
+    ' AND EXISTS (SELECT 1 FROM notes WHERE id = 2 AND note = ''next'')' +
+    ' AND (SELECT COUNT(*) FROM notes) = 2');
+  DMDB.SQLConn.ExecuteDirect('DROP TABLE notes');
+end;
+
+procedure TestScriptBoundaries;
+begin
+  DMDB.SQLConn.ExecuteDirect('CREATE TABLE "O''Brien"(id INTEGER PRIMARY KEY)');
+  ExecuteScript('INSERT INTO "O''Brien" VALUES (1);' + LineEnding +
+    'INSERT INTO "O''Brien" VALUES (2);' + LineEnding +
+    '-- header' + LineEnding +
+    'INSERT INTO "O''Brien" -- don''t count quotes in comments' + LineEnding +
+    'VALUES (3)' + LineEnding + LineEnding +
+    '// comment' + LineEnding + 'INSERT INTO "O''Brien" /* it''s SQL */ VALUES (4);' +
+    LineEnding + 'INSERT INTO "O''Brien" VALUES (5);');
+  DMDB.OutputQry.SQL.Text := 'SELECT COUNT(*) FROM "O''Brien"';
+  DMDB.OutputQry.Open;
+  try
+    Check(DMDB.OutputQry.Fields[0].AsInteger = 5, 'Lost a command after a quoted name');
+  finally
+    DMDB.OutputQry.Close;
+  end;
+  DMDB.SQLConn.ExecuteDirect('DROP TABLE "O''Brien"');
+end;
+
 procedure TestInsertBooleans;
 begin
   DMDB.SQLConn.ExecuteDirect('CREATE TABLE flags(enabled BOOLEAN, disabled BOOLEAN, missing BOOLEAN)');
@@ -376,6 +411,8 @@ begin
     DMDB.SQLConn.Open;
 
     TestInsertNulls;
+    TestMultilineInserts;
+    TestScriptBoundaries;
     TestInsertBooleans;
     TestInsertNumbers;
     TestInsertTargets;
