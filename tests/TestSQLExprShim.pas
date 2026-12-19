@@ -107,6 +107,58 @@ begin
   CDS.ReadOnly := True;
 end;
 
+procedure CheckOldPrefixColumns;
+
+  procedure CheckRows(const Expected: string);
+  begin
+    DS.SQL.Text := 'SELECT group_concat(id || '':'' || OLD_id || '':'' || OLD_status) ' +
+      'FROM (SELECT * FROM history ORDER BY id)';
+    DS.Open;
+    if DS.Fields[0].AsString <> Expected then
+    begin
+      WriteLn('FAIL: expected history "', Expected, '", got "', DS.Fields[0].AsString, '"');
+      Halt(1);
+    end;
+    DS.Close;
+  end;
+
+begin
+  WriteLn('Testing client dataset with OLD_ column names:');
+  Conn.ExecuteDirect('INSERT INTO history VALUES (1,33,''one''),(2,44,''two'')');
+  CDS.ReadOnly := False;
+
+  // The new id, original id and real OLD_id column all have distinct values.
+  DS.SQL.Text := 'SELECT OLD_id,id FROM history WHERE id=1';
+  CDS.Open;
+  CDS.Edit;
+  CDS.FieldByName('id').AsInteger := 3;
+  CDS.FieldByName('OLD_id').AsInteger := 55;
+  CDS.Post;
+  CDS.ApplyUpdates(0);
+  CDS.Close;
+  CheckRows('2:44:two,3:55:one');
+
+  // OLD_status is a column in its own right. There is no field named status.
+  DS.SQL.Text := 'SELECT * FROM history';
+  CDS.Open;
+  CDS.Append;
+  CDS.FieldByName('id').AsInteger := 4;
+  CDS.FieldByName('OLD_id').AsInteger := 66;
+  CDS.FieldByName('OLD_status').AsString := 'new';
+  CDS.Post;
+  CDS.ApplyUpdates(0);
+  CDS.Close;
+  CheckRows('2:44:two,3:55:one,4:66:new');
+
+  DS.SQL.Text := 'SELECT * FROM history WHERE id=3';
+  CDS.Open;
+  CDS.Delete;
+  CDS.ApplyUpdates(0);
+  CDS.Close;
+  CheckRows('2:44:two,4:66:new');
+  CDS.ReadOnly := True;
+end;
+
 procedure CheckRowIdentity;
 
   procedure CheckValues(const Expected: string);
@@ -253,6 +305,7 @@ begin
     Conn.ExecuteDirect('CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, email TEXT)');
     Conn.ExecuteDirect('CREATE TABLE pairs (a INTEGER, b INTEGER, val VARCHAR(12), PRIMARY KEY (a,b))');
     Conn.ExecuteDirect('CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, val VARCHAR(12))');
+    Conn.ExecuteDirect('CREATE TABLE history (id INT PRIMARY KEY, OLD_id INT, OLD_status VARCHAR(12))');
     WriteLn('Created customers table');
 
     // Insert data
@@ -333,6 +386,7 @@ begin
 
       CheckRowIdentity;
       CheckAutoIncKeys;
+      CheckOldPrefixColumns;
 
       DS.SQL.Text := 'SELECT * FROM nosuch';
       Failed := False;

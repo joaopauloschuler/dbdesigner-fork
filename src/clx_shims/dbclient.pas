@@ -73,10 +73,16 @@ begin
 end;
 
 procedure TCustomClientDataSet.ApplyRecUpdate(UpdateKind: DB.TUpdateKind);
+const
+  // Use field indexes in separate parameter names for current values and
+  // original keys. A real column such as OLD_id must never alias the key id.
+  ValuePrefix = 'V';
+  KeyPrefix = 'K';
 var
   Src: TCustomSQLQuery;
   Conn: TSQLConnection;
   Qry: TSQLQuery;
+  P: TParam;
   i: Integer;
   F: TField;
   QuotedName, SetPart, ColPart, ValPart, SQL: string;
@@ -104,7 +110,7 @@ var
       if Result <> '' then
         Result := Result + ' and ';
       Result := Result + '(' + Conn.FieldNameQuoteChars[0] + KeyField.FieldName + Conn.FieldNameQuoteChars[1] +
-        '=:"OLD_' + KeyField.FieldName + '")';
+        '=:' + KeyPrefix + IntToStr(KeyField.Index) + ')';
     end;
   end;
 
@@ -147,12 +153,12 @@ begin
     case UpdateKind of
       DB.ukModify:
         if (pfInUpdate in F.ProviderFlags) and not F.ReadOnly then
-          SetPart := SetPart + QuotedName + '=:"' + F.FieldName + '",';
+          SetPart := SetPart + QuotedName + '=:' + ValuePrefix + IntToStr(i) + ',';
       DB.ukInsert:
         if (pfInUpdate in F.ProviderFlags) and not F.ReadOnly and not F.IsNull then
         begin
           ColPart := ColPart + QuotedName + ',';
-          ValPart := ValPart + ':"' + F.FieldName + '",';
+          ValPart := ValPart + ':' + ValuePrefix + IntToStr(i) + ',';
         end;
     end;
   end;
@@ -183,16 +189,12 @@ begin
     Qry.SQL.Text := SQL;
     for i := 0 to Qry.Params.Count - 1 do
     begin
-      if Copy(Qry.Params[i].Name, 1, 4) = 'OLD_' then
-      begin
-        F := FieldByName(Copy(Qry.Params[i].Name, 5, MaxInt));
-        AssignParam(Qry.Params[i], F, F.OldValue);
-      end
+      P := Qry.Params[i];
+      F := Fields[StrToInt(Copy(P.Name, 2, MaxInt))];
+      if P.Name[1] = KeyPrefix then
+        AssignParam(P, F, F.OldValue)
       else
-      begin
-        F := FieldByName(Qry.Params[i].Name);
-        AssignParam(Qry.Params[i], F, F.Value);
-      end;
+        AssignParam(P, F, F.Value);
     end;
     if (Qry.Transaction <> nil) and not TSQLTransaction(Qry.Transaction).Active then
       TSQLTransaction(Qry.Transaction).StartTransaction;
