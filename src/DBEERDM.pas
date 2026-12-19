@@ -1356,13 +1356,11 @@ begin
         theColumn.AutoInc:=False;
         theColumn.IsForeignKey:=False;
 
-        //Default value: SQLite returns it as written in the DDL,
-        //strip one pair of enclosing quotes like MySQL's SHOW FIELDS does
+        //Keep SQLite's literal delimiters and escapes so empty strings
+        //and the text 'NULL' remain distinct from a missing or NULL default.
         DefVal:='';
         if(Not(DMDB.SchemaSQLQuery.FieldByName('dflt_value').IsNull))then
           DefVal:=DMDB.SchemaSQLQuery.FieldByName('dflt_value').AsString;
-        if(Length(DefVal)>=2)and(DefVal[1]='''')and(DefVal[Length(DefVal)]='''')then
-          DefVal:=Copy(DefVal, 2, Length(DefVal)-2);
         if(CompareText(DefVal, 'NULL')<>0)then
           theColumn.DefaultValue:=DefVal;
 

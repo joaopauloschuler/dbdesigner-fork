@@ -63,6 +63,49 @@ begin
     True, False, False, False, False, False, 'SQLite');
 end;
 
+procedure TestTextDefaults;
+var
+  ParentForm: TForm;
+  Model: TEERModel;
+  Table: TEERTable;
+  SavedAddQuotes, AddQuotes: Boolean;
+  DDL: string;
+begin
+  DMDB.SQLConn.ExecuteDirect('CREATE TABLE text_defaults(' +
+    'spaced TEXT NOT NULL DEFAULT ''A    B'', author TEXT DEFAULT ''O''''Brien'', ' +
+    'blank TEXT DEFAULT '''', literal TEXT DEFAULT ''NULL'', missing TEXT DEFAULT NULL)');
+  SavedAddQuotes := DMEER.AddQuotesToDefVals;
+  ParentForm := TForm.Create(nil);
+  try
+    Model := ImportTables(ParentForm, 'text_defaults');
+    Table := TEERTable(Model.GetEERObjectByName(EERTable, 'text_defaults'));
+    Check(Table <> nil, 'Missing table with text defaults');
+    DMDB.SQLConn.ExecuteDirect('DROP TABLE text_defaults');
+    for AddQuotes := False to True do
+    begin
+      WriteLn('Testing text defaults with AddQuotesToDefVals=', AddQuotes);
+      DMEER.AddQuotesToDefVals := AddQuotes;
+      DDL := SQLiteDDL(Table);
+      ExecuteScript(DDL);
+      DMDB.SQLConn.ExecuteDirect('INSERT INTO text_defaults DEFAULT VALUES');
+      DMDB.OutputQry.SQL.Text :=
+        'SELECT COUNT(*) FROM text_defaults WHERE spaced = ''A    B'' AND ' +
+        'author = ''O''''Brien'' AND blank = '''' AND literal = ''NULL'' AND missing IS NULL';
+      DMDB.OutputQry.Open;
+      try
+        Check(DMDB.OutputQry.Fields[0].AsInteger = 1,
+          'Export changed text defaults' + LineEnding + DDL);
+      finally
+        DMDB.OutputQry.Close;
+      end;
+      DMDB.SQLConn.ExecuteDirect('DROP TABLE text_defaults');
+    end;
+  finally
+    DMEER.AddQuotesToDefVals := SavedAddQuotes;
+    ParentForm.Free;
+  end;
+end;
+
 procedure TestCompositeForeignKey(const PrimaryKey, Target, Mapping, ChildValues: string);
 var
   ParentForm: TForm;
@@ -257,6 +300,7 @@ begin
 
     TestInsertNulls;
     TestInsertTargets;
+    TestTextDefaults;
     TestCompositeForeignKey('(a,b,c)', '', 'a=x,b=y,c=z', '(1,2,3)');
     TestCompositeForeignKey('(c,a,b)', '', 'c=x,a=y,b=z', '(3,1,2)');
     TestCompositeForeignKey('(c,a,b)', '(b,c,a)', 'b=x,c=y,a=z', '(2,3,1)');
