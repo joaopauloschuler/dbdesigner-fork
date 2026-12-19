@@ -350,13 +350,15 @@ begin
     not SameText(SQLConnection.ConnectorType, 'SQLite3') then
     Exit;
 
-  // SQLite ROWIDs are signed 64-bit. SQLDB reads ftAutoInc with
-  // sqlite3_column_int, truncating keys before the client sees them.
+  // SQLite can store signed 64-bit integers even in SMALLINT columns.
+  // SQLDB uses sqlite3_column_int for these types, truncating keys and
+  // values before the client sees them.
   for i := 0 to FieldDefs.Count - 1 do
-    if FieldDefs[i].DataType = ftAutoInc then
+    if FieldDefs[i].DataType in [ftAutoInc, ftInteger, ftSmallInt, ftWord] then
     begin
+      if FieldDefs[i].DataType = ftAutoInc then
+        FieldDefs[i].Required := False; // SQLite generates an omitted key.
       FieldDefs[i].DataType := ftLargeInt;
-      FieldDefs[i].Required := False; // SQLite generates an omitted key.
     end;
 end;
 

@@ -5,7 +5,7 @@ program TestSQLExprShim;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  Classes, SysUtils, DB, SQLDB, SQLite3Conn,
+  Classes, SysUtils, DB, SQLDB, SQLite3Conn, SQLite3Dyn,
   SqlExpr,  // Our shim!
   DBClient, Provider;  // TClientDataSet / TDataSetProvider shims
 
@@ -214,6 +214,51 @@ begin
   CDS.Edit;
   CDS.FieldByName('val').AsString := Value;
   CDS.Post;
+end;
+
+procedure CheckWideIntegers;
+begin
+  WriteLn('Testing 64-bit SQLite integer keys and values:');
+  CDS.ReadOnly := False;
+
+  // INT PRIMARY KEY is not a ROWID alias. Both keys have the same low
+  // 32 bits, so a truncated key would silently update the wrong row.
+  Conn.ExecuteDirect('INSERT INTO counters VALUES (1,''one'',7,8,9),' +
+    '(4294967297,''large'',-4294967297,-65537,65537)');
+  DS.SQL.Text := 'SELECT * FROM counters WHERE id=4294967297';
+  CDS.Open;
+  if Assigned(sqlite3_column_origin_name) then
+    Check(CDS.FieldByName('counter').Required, 'lost NOT NULL on an ordinary integer');
+  ChangeValue('edited');
+  CDS.ApplyUpdates(0);
+  CDS.Close;
+
+  Conn.ExecuteDirect('DELETE FROM pairs');
+  Conn.ExecuteDirect('INSERT INTO pairs VALUES (1,5,''one''),(4294967297,5,''large'')');
+  DS.SQL.Text := 'SELECT * FROM pairs WHERE a=4294967297 AND b=5';
+  CDS.Open;
+  CDS.Delete;
+  CDS.ApplyUpdates(0);
+  CDS.Close;
+
+  // Read back as text so the same integer conversion cannot mask corruption.
+  DS.SQL.Text := 'SELECT CAST(id AS TEXT), val, CAST(counter AS TEXT), ' +
+    'CAST(s AS TEXT), CAST(w AS TEXT) FROM counters ORDER BY id';
+  DS.Open;
+  Check((DS.Fields[0].AsString = '1') and (DS.Fields[1].AsString = 'one') and
+    (DS.Fields[2].AsString = '7'), 'editing a large INT key changed row 1');
+  DS.Next;
+  Check((DS.Fields[0].AsString = '4294967297') and (DS.Fields[1].AsString = 'edited'),
+    'edit did not reach the large INT key');
+  Check((DS.Fields[2].AsString = '-4294967297') and (DS.Fields[3].AsString = '-65537') and
+    (DS.Fields[4].AsString = '65537'), 'editing the label truncated integer values');
+  DS.Close;
+  DS.SQL.Text := 'SELECT CAST(a AS TEXT), CAST(b AS TEXT) FROM pairs';
+  DS.Open;
+  Check((DS.RecordCount = 1) and (DS.Fields[0].AsString = '1') and
+    (DS.Fields[1].AsString = '5'), 'deleted the wrong composite key');
+  DS.Close;
+  CDS.ReadOnly := True;
 end;
 
 procedure CheckConnectionChanges;
@@ -609,6 +654,8 @@ begin
     Conn.ExecuteDirect('CREATE TABLE pairs (a INTEGER, b INTEGER, val VARCHAR(12), PRIMARY KEY (a,b))');
     Conn.ExecuteDirect('CREATE TABLE dates ("CURRENT_DATE" VARCHAR(12) PRIMARY KEY, val VARCHAR(12))');
     Conn.ExecuteDirect('CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, val VARCHAR(12))');
+    Conn.ExecuteDirect('CREATE TABLE counters (id INT PRIMARY KEY, val VARCHAR(12), ' +
+      'counter INTEGER NOT NULL, s SMALLINT, w WORD)');
     Conn.ExecuteDirect('CREATE TABLE history (id INT PRIMARY KEY, OLD_id INT, OLD_status VARCHAR(12))');
     Conn.ExecuteDirect('CREATE TABLE edits (id INT PRIMARY KEY, val VARCHAR(12) UNIQUE)');
     Conn.ExecuteDirect('CREATE TABLE rolledback (id INT PRIMARY KEY, val VARCHAR(12) UNIQUE ON CONFLICT ROLLBACK)');
@@ -694,6 +741,7 @@ begin
 
       CheckRowIdentity;
       CheckAutoIncKeys;
+      CheckWideIntegers;
       CheckOldPrefixColumns;
       CheckPartialSave(0);
       CheckPartialSave(-1);
