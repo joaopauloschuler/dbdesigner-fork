@@ -3740,7 +3740,7 @@ var Parser: TXmlParser;
       begin
         if(Parser.CurName='TABLEPREFIX')then
         begin
-          TablePrefix.Add(Parser.CurAttr.Value('Name'));
+          TablePrefix.Add(DMMain.DecodeXMLText(Parser.CurAttr.Value('Name')));
         end
         else
           break;

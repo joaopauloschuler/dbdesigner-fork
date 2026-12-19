@@ -64,6 +64,7 @@ end;
 
 procedure TestModelRoundTrip(Source: TEERModel);
 const
+  ExpectedPrefix = 'ação';
   ExpectedComments = 'C:\new\notes\'#13#10'More notes';
   QueryPosition = 'SQL Commands/XML round trip';
   ExpectedQuery = 'SELECT ''C:\new\notes'''#13#10'FROM productgroup';
@@ -91,6 +92,10 @@ var
       Reloaded.LoadFromFile(TempFile);
       SavedTable := TEERTable(Reloaded.GetEERObjectByName(EERTable, 'productgroup'));
       Check(SavedTable <> nil, 'Missing productgroup after reload');
+      Check(SavedTable.GetTablePrefix = ExpectedPrefix,
+        'XML round trip changed table prefix to ' + SavedTable.GetTablePrefix);
+      Check(SavedTable.GetSQLTableName = ExpectedPrefix + '.productgroup',
+        'XML round trip changed qualified name to ' + SavedTable.GetSQLTableName);
       Check(GroupNameColumn(SavedTable).DefaultValue = ExpectedDefault,
         'XML round trip changed default ' + ExpectedDefault);
       Check(SavedTable.Comments = ExpectedComments,
@@ -108,6 +113,7 @@ begin
   WriteLn('Testing model XML round trip');
   ProductGroup := TEERTable(Source.GetEERObjectByName(EERTable, 'productgroup'));
   Check(ProductGroup <> nil, 'Missing productgroup in example model');
+  ProductGroup.TablePrefix := Source.TablePrefix.Add(ExpectedPrefix);
   ProductGroup.Comments := ExpectedComments;
   Source.StoredSQLCmds.Add(TStoredSQLCmd.Create(ct_SQLCmd, QueryPosition, ExpectedQuery));
   TempFile := GetTempFileName(GetTempDir(False), 'dbd');
