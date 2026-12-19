@@ -15,7 +15,7 @@ type
     function FindProviderDataSet: TDataSet;
     procedure CopyProviderFlags;
   protected
-    procedure InternalOpen; override;
+    procedure CreateFields; override;
     // Delphi's TDataSetProvider resolved the change log of the client dataset
     // into UPDATE/INSERT/DELETE statements on the provider's connection;
     // TBufDataset itself only raises "ApplyRecUpdate not supported"
@@ -233,11 +233,21 @@ begin
   end;
 end;
 
-procedure TCustomClientDataSet.InternalOpen;
+procedure TCustomClientDataSet.CreateFields;
+var
+  i: Integer;
 begin
-  // The buffer is prepared by Open (CreateDataset via CopyFromDataset);
-  // TBufDataset.InternalOpen itself refuses to open without fields.
-  inherited InternalOpen;
+  // TBufDataset.Post renumbers a TAutoIncField on every Append, including
+  // the rows fetched by CopyFromDataset. Keep the provider's IDs as ordinary
+  // integers and allow NULL on a new row so INSERT leaves the key to the server.
+  if FSourceDataSet <> nil then
+    for i := 0 to FieldDefs.Count - 1 do
+      if FieldDefs[i].DataType = ftAutoInc then
+      begin
+        FieldDefs[i].DataType := ftInteger;
+        FieldDefs[i].Required := False;
+      end;
+  inherited CreateFields;
 end;
 
 procedure TCustomClientDataSet.Open;
