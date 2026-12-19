@@ -10043,7 +10043,7 @@ begin
         theColumn.OptionSelected[k]:=
           (theXMLTable.COLUMNS.COLUMN[j].OPTIONSELECTED[k].Value=1);
 
-      theColumn.DefaultValue:=DMMain.DecodeXMLText(DMMain.DecodeXMLText(theXMLTable.COLUMNS.COLUMN[j].DefaultValue));
+      theColumn.DefaultValue:=DMMain.DecodeXMLText(theXMLTable.COLUMNS.COLUMN[j].DefaultValue);
 
       theColumn.Comments:=DMMain.DecodeXMLText(theXMLTable.COLUMNS.COLUMN[j].Comments);
 
@@ -10163,7 +10163,7 @@ var s: string;
             theColumn.IsForeignKey:=False;
           end;
 
-          theColumn.DefaultValue:=DMMain.DecodeXMLText(DMMain.DecodeXMLText(theXMLParser.CurAttr.Value('DefaultValue')));
+          theColumn.DefaultValue:=DMMain.DecodeXMLText(theXMLParser.CurAttr.Value('DefaultValue'));
 
           theColumn.Comments:=DMMain.DecodeXMLText(theXMLParser.CurAttr.Value('Comments'));
 
