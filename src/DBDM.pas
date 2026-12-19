@@ -802,6 +802,31 @@ begin
   end;
 end;
 
+function InsertFieldLiteral(Field: TField): string;
+begin
+  if Field.IsNull then
+    Exit('NULL');
+
+  case Field.DataType of
+    ftBoolean:
+      Result:=IntToStr(Ord(Field.AsBoolean));
+    ftSmallint, ftInteger, ftWord, ftLargeint, ftAutoInc:
+      begin
+        Result:=Field.AsString;
+        if Result='' then
+          Result:='0';
+      end;
+    ftDateTime, ftTimeStamp:
+      Result:=''''+FormatDateTime('yyyy-mm-dd hh:nn:ss', Field.AsDateTime)+'''';
+    ftDate:
+      Result:=''''+FormatDateTime('yyyy-mm-dd', Field.AsDateTime)+'''';
+    ftTime:
+      Result:=''''+FormatDateTime('hh:nn:ss', Field.AsDateTime)+'''';
+  else
+    Result:=''''+DMMain.ReplaceText(Field.AsString, '''', '''''')+'''';
+  end;
+end;
+
 function TDMDB.GetRecordsAsInserts(SQLCmd: string; theQry: TClientDataSet; limit: integer = 0): string;
 var insertHeader, inserts, tablename, s: string;
   i, reccount: integer;
@@ -834,32 +859,7 @@ begin
       s:='';
       for i:=0 to theQry.Fields.Count-1 do
       begin
-        if(theQry.Fields[i].IsNull)then
-          s:=s+'NULL'
-        else if(theQry.Fields[i].DataType=ftSmallint)or
-          (theQry.Fields[i].DataType=ftInteger)or
-          (theQry.Fields[i].DataType=ftWord)or
-          (theQry.Fields[i].DataType=ftLargeint)or
-          (theQry.Fields[i].DataType=ftAutoInc)then
-        begin
-          if(theQry.Fields[i].AsString<>'')then
-            s:=s+theQry.Fields[i].AsString
-          else
-            s:=s+'0';
-        end
-        else if(theQry.Fields[i].DataType=ftString)or
-          (theQry.Fields[i].DataType=ftFixedChar)or
-          (theQry.Fields[i].DataType=ftWideString)then
-          s:=s+''''+DMMain.ReplaceText(theQry.Fields[i].AsString, '''', '''''')+''''
-        else if(theQry.Fields[i].DataType=ftDateTime)or
-          (theQry.Fields[i].DataType=ftTimeStamp)then
-          s:=s+''''+FormatDateTime('yyyy-mm-dd hh:nn:ss', theQry.Fields[i].AsDateTime)+''''
-        else if(theQry.Fields[i].DataType=ftDate)then
-          s:=s+''''+FormatDateTime('yyyy-mm-dd', theQry.Fields[i].AsDateTime)+''''
-        else if(theQry.Fields[i].DataType=ftTime)then
-          s:=s+''''+FormatDateTime('hh:nn:ss', theQry.Fields[i].AsDateTime)+''''
-        else
-          s:=s+''''+DMMain.ReplaceText(theQry.Fields[i].AsString, '''', '''''')+'''';
+        s:=s+InsertFieldLiteral(theQry.Fields[i]);
 
         if(i<theQry.Fields.Count-1)then
           s:=s+', ';
@@ -919,32 +919,7 @@ begin
       s:='';
       for i:=0 to theQry.Fields.Count-1 do
       begin
-        if(theQry.Fields[i].IsNull)then
-          s:=s+'NULL'
-        else if(theQry.Fields[i].DataType=ftSmallint)or
-          (theQry.Fields[i].DataType=ftInteger)or
-          (theQry.Fields[i].DataType=ftWord)or
-          (theQry.Fields[i].DataType=ftLargeint)or
-          (theQry.Fields[i].DataType=ftAutoInc)then
-        begin
-          if(theQry.Fields[i].AsString<>'')then
-            s:=s+theQry.Fields[i].AsString
-          else
-            s:=s+'0';
-        end
-        else if(theQry.Fields[i].DataType=ftString)or
-          (theQry.Fields[i].DataType=ftFixedChar)or
-          (theQry.Fields[i].DataType=ftWideString)then
-          s:=s+''''+DMMain.ReplaceText(theQry.Fields[i].AsString, '''', '''''')+''''
-        else if(theQry.Fields[i].DataType=ftDateTime)or
-          (theQry.Fields[i].DataType=ftTimeStamp)then
-          s:=s+''''+FormatDateTime('yyyy-mm-dd hh:nn:ss', theQry.Fields[i].AsDateTime)+''''
-        else if(theQry.Fields[i].DataType=ftDate)then
-          s:=s+''''+FormatDateTime('yyyy-mm-dd', theQry.Fields[i].AsDateTime)+''''
-        else if(theQry.Fields[i].DataType=ftTime)then
-          s:=s+''''+FormatDateTime('hh:nn:ss', theQry.Fields[i].AsDateTime)+''''
-        else
-          s:=s+''''+DMMain.ReplaceText(theQry.Fields[i].AsString, '''', '''''')+'''';
+        s:=s+InsertFieldLiteral(theQry.Fields[i]);
 
         if(i<theQry.Fields.Count-1)then
           s:=s+', ';

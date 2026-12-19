@@ -233,6 +233,55 @@ begin
   DMDB.SQLConn.ExecuteDirect('DROP TABLE txt');
 end;
 
+procedure CheckInsertRow(const TableName, Condition: string);
+var
+  SelectSQL, ClientInserts, QueryInserts: string;
+
+  procedure Replay(const Source, Inserts: string);
+  begin
+    WriteLn('Testing ', Source, ' for ', TableName);
+    DMDB.SQLConn.ExecuteDirect('DELETE FROM ' + TableName);
+    ExecuteScript(Inserts);
+    DMDB.OutputQry.SQL.Text := 'SELECT COUNT(*) FROM ' + TableName + ' WHERE ' + Condition;
+    DMDB.OutputQry.Open;
+    try
+      Check(DMDB.OutputQry.Fields[0].AsInteger = 1,
+        Source + ' changed values in ' + TableName + LineEnding + Inserts);
+    finally
+      DMDB.OutputQry.Close;
+    end;
+  end;
+
+begin
+  SelectSQL := 'SELECT * FROM ' + TableName;
+  DMDB.OutputQry.SQL.Text := SelectSQL;
+  DMDB.OutputQry.Open;
+  try
+    QueryInserts := DMDB.GetRecordsAsInsertsTSQLQuery(SelectSQL, DMDB.OutputQry);
+  finally
+    DMDB.OutputQry.Close;
+  end;
+  DMDB.OutputClientDataSet.Open;
+  try
+    ClientInserts := DMDB.GetRecordsAsInserts(SelectSQL, DMDB.OutputClientDataSet);
+  finally
+    DMDB.OutputClientDataSet.Close;
+  end;
+  Replay('GetRecordsAsInserts', ClientInserts);
+  Replay('GetRecordsAsInsertsTSQLQuery', QueryInserts);
+end;
+
+procedure TestInsertBooleans;
+begin
+  DMDB.SQLConn.ExecuteDirect('CREATE TABLE flags(enabled BOOLEAN, disabled BOOLEAN, missing BOOLEAN)');
+  DMDB.SQLConn.ExecuteDirect('INSERT INTO flags VALUES (1, 0, NULL)');
+  CheckInsertRow('flags',
+    'enabled = 1 AND typeof(enabled) = ''integer'' AND ' +
+    'disabled = 0 AND typeof(disabled) = ''integer'' AND ' +
+    'missing IS NULL AND typeof(missing) = ''null''');
+  DMDB.SQLConn.ExecuteDirect('DROP TABLE flags');
+end;
+
 procedure CheckInsertTarget(const SelectSQL, Target: string);
 var
   Inserts: string;
@@ -299,6 +348,7 @@ begin
     DMDB.SQLConn.Open;
 
     TestInsertNulls;
+    TestInsertBooleans;
     TestInsertTargets;
     TestTextDefaults;
     TestCompositeForeignKey('(a,b,c)', '', 'a=x,b=y,c=z', '(1,2,3)');
