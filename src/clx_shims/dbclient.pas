@@ -2,7 +2,7 @@
 unit DBClient;
 {$mode delphi}
 interface
-uses Classes, DB, BufDataset, SysUtils, Variants, SQLDB;
+uses Classes, DB, BufDataset, SysUtils, Variants;
 
 type
   TCustomClientDataSet = class(TBufDataset)
@@ -12,6 +12,7 @@ type
     FCopyingProviderRows: Boolean;
     FTableName: string;
     FPrimaryKeyFields: string;
+    FSourceSQL: string;
     procedure SetProviderName(const Value: string);
     function FindProviderDataSet: TDataSet;
     procedure CopyProviderFlags;
@@ -38,13 +39,76 @@ type
 
 implementation
 
-uses Provider;
+uses Provider, FPSQLScanner, SQLDB, StrUtils;
 
 type
   // Access to the protected TableName of the source query.
   TSQLQueryAccess = class(TCustomSQLQuery);
 
 { TCustomClientDataSet }
+
+// SQLDB assigns pfInKey by result name, so even "2 AS id" can appear to be
+// a primary key. Only trust a simple SELECT list of source columns or '*'.
+// Let SQLDB handle the table and filters as usual.
+function HasDirectProjection(const SQL: string; Fields: TFields): Boolean;
+var
+  Input: TStringStream;
+  Scanner: TSQLScanner;
+  Token: TSQLToken;
+  Column: string;
+  i: Integer;
+begin
+  Result := False;
+  Input := TStringStream.Create(SQL);
+  Scanner := TSQLScanner.Create(Input);
+  try
+    try
+      Scanner.Options := [soBackQuoteIdentifier, soReturnComments];
+      if Scanner.FetchToken <> tsqlSelect then
+        Exit;
+      for i := 0 to Fields.Count - 1 do
+      begin
+        // A table or schema qualifier can precede the column name.
+        repeat
+          Token := Scanner.FetchToken;
+          if Token = tsqlMul then
+            Exit((i = 0) and (Scanner.FetchToken = tsqlFrom));
+          if Token = tsqlSquareBraceOpen then
+          begin
+            Scanner.FetchToken;
+            Column := Scanner.CurTokenString;
+            if Scanner.FetchToken <> tsqlSquareBraceClose then
+              Exit;
+          end
+          else if Token in [tsqlIdentifier, FirstKeyword..LastKeyword] then
+          begin
+            Column := Scanner.CurTokenString;
+            // SQLite's bare datetime expressions have no parentheses or
+            // alias. The scanner strips identifier quotes from the token.
+            if MatchText(Column, ['CURRENT_DATE', 'CURRENT_TIME', 'CURRENT_TIMESTAMP']) and
+              not MatchStr(Copy(Scanner.CurLine, Scanner.CurColumn, 1), ['"', '`']) then
+              Exit;
+          end
+          else
+            Exit;
+          Token := Scanner.FetchToken;
+        until Token <> tsqlDot;
+        if not SameText(Column, Fields[i].FieldName) then
+          Exit;
+        if Token = tsqlFrom then
+          Exit(i = Fields.Count - 1);
+        if Token <> tsqlComma then
+          Exit;
+      end;
+    except
+      on E: ESQLScannerError do
+        Result := False;
+    end;
+  finally
+    Scanner.Free;
+    Input.Free;
+  end;
+end;
 
 procedure TCustomClientDataSet.CopyProviderFlags;
 var
@@ -66,6 +130,8 @@ begin
       FPrimaryKeyFields := Indexes[i].Fields;
       Break;
     end;
+  // Only edits and deletes need to inspect the original SELECT list.
+  FSourceSQL := TSQLQueryAccess(FSourceDataSet).SQL.Text;
   // CopyFromDataset only copies the FieldDefs.
   for i := 0 to Fields.Count - 1 do
   begin
@@ -99,6 +165,8 @@ var
   begin
     if FPrimaryKeyFields = '' then
       raise EDatabaseError.Create('Cannot apply changes: the table ' + FTableName + ' has no known primary key.');
+    if not HasDirectProjection(FSourceSQL, Fields) then
+      raise EDatabaseError.Create('Cannot verify the original primary key. Select columns directly without expressions or aliases.');
     Result := '';
     KeyPos := 1;
     while KeyPos <= Length(FPrimaryKeyFields) do

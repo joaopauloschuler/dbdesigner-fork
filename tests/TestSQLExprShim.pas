@@ -199,9 +199,9 @@ end;
 
 procedure CheckRowIdentity;
 
-  procedure CheckValues(const Expected: string);
+  procedure CheckValues(const Expected: string; const TableName: string = 'pairs');
   begin
-    DS.SQL.Text := 'SELECT group_concat(val) FROM (SELECT val FROM pairs ORDER BY rowid)';
+    DS.SQL.Text := 'SELECT group_concat(val) FROM (SELECT val FROM ' + TableName + ' ORDER BY rowid)';
     DS.Open;
     if DS.Fields[0].AsString <> Expected then
     begin
@@ -211,11 +211,11 @@ procedure CheckRowIdentity;
     DS.Close;
   end;
 
-  procedure CheckRejected(const Columns, Reason: string; DeleteRow: Boolean);
+  procedure CheckRejected(const Query, Reason: string; DeleteRow: Boolean; const TableName: string = 'pairs');
   var
     Rejected: Boolean;
   begin
-    DS.SQL.Text := 'SELECT ' + Columns + ' FROM pairs ORDER BY rowid';
+    DS.SQL.Text := Query;
     CDS.Open;
     if DeleteRow then
       CDS.Delete
@@ -236,7 +236,7 @@ procedure CheckRowIdentity;
       end;
     end;
     CDS.Close;
-    CheckValues('one,two');
+    CheckValues('one,two', TableName);
     if not Rejected then
     begin
       WriteLn('FAIL: expected error for ', Reason);
@@ -247,12 +247,29 @@ procedure CheckRowIdentity;
 begin
   WriteLn('Testing client dataset updates by original primary key:');
   CDS.ReadOnly := False;
-  Conn.ExecuteDirect('INSERT INTO pairs VALUES (3,1,''one''),(3,2,''two'')');
-  CheckRejected('a,val', 'primary key', False);
-  CheckRejected('a,val', 'primary key', True);
+  Conn.ExecuteDirect('INSERT INTO pairs VALUES (2,1,''one''),(2,2,''two'')');
+  CheckRejected('SELECT a,val FROM pairs', 'primary key', False);
+  CheckRejected('SELECT a,val FROM pairs', 'primary key', True);
+
+  // SQLDB marks the output name b as a key even when its value is
+  // computed or taken from a. These queries would target the second row.
+  CheckRejected('SELECT a,2 AS b,val FROM pairs WHERE b=1', 'primary key', True);
+  CheckRejected('SELECT a,b+1 b,val FROM pairs WHERE b=1', 'primary key', False);
+  CheckRejected('SELECT a,a b,val FROM pairs WHERE b=1', 'primary key', True);
+  CheckRejected('SELECT a,a AS "b",val FROM pairs WHERE b=1', 'primary key', False);
+
+  // The unquoted expression and the quoted column have the same output name.
+  Conn.ExecuteDirect('INSERT INTO dates VALUES (''other'',''one''),(CURRENT_DATE,''two'')');
+  CheckRejected('SELECT CURRENT_DATE,val FROM dates WHERE val=''one''', 'primary key', True, 'dates');
+  DS.SQL.Text := 'SELECT "CURRENT_DATE",val FROM dates WHERE val=''one''';
+  CDS.Open;
+  CDS.Delete;
+  CDS.ApplyUpdates(0);
+  CDS.Close;
+  CheckValues('two', 'dates');
 
   // Changing a key must locate the original row, even with the key fields out of order.
-  DS.SQL.Text := 'SELECT b,val,a FROM pairs ORDER BY b';
+  DS.SQL.Text := 'SELECT p."b", p.[val], p.`a` FROM pairs p WHERE p.b=1';
   CDS.Open;
   CDS.Edit;
   CDS.FieldByName('b').AsInteger := 4;
@@ -271,8 +288,8 @@ begin
   // SQLite allows multiple rows with the same NULL-bearing composite key.
   Conn.ExecuteDirect('DELETE FROM pairs');
   Conn.ExecuteDirect('INSERT INTO pairs VALUES (3,NULL,''one''),(3,NULL,''two'')');
-  CheckRejected('*', 'null', False);
-  CheckRejected('*', 'null', True);
+  CheckRejected('SELECT * FROM pairs', 'null', False);
+  CheckRejected('SELECT * FROM pairs', 'null', True);
 
   // INSERT needs no original key, including when the SELECT omits it.
   DS.SQL.Text := 'SELECT val FROM pairs';
@@ -342,6 +359,7 @@ begin
     // Create a table via ExecuteDirect
     Conn.ExecuteDirect('CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, email TEXT)');
     Conn.ExecuteDirect('CREATE TABLE pairs (a INTEGER, b INTEGER, val VARCHAR(12), PRIMARY KEY (a,b))');
+    Conn.ExecuteDirect('CREATE TABLE dates ("CURRENT_DATE" VARCHAR(12) PRIMARY KEY, val VARCHAR(12))');
     Conn.ExecuteDirect('CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, val VARCHAR(12))');
     Conn.ExecuteDirect('CREATE TABLE history (id INT PRIMARY KEY, OLD_id INT, OLD_status VARCHAR(12))');
     WriteLn('Created customers table');
