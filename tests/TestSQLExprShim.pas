@@ -261,6 +261,64 @@ begin
   CDS.ReadOnly := True;
 end;
 
+procedure CheckTimeValues(const Kind, DatePrefix: string);
+var
+  TableName, Whole, Fractional: string;
+
+  procedure CheckRows(const Expected: string);
+  begin
+    // Compare stored text directly. Converting back to a time would hide
+    // changes such as an unwanted .000 suffix on a whole-second key.
+    DS.SQL.Text := 'SELECT group_concat(id || ''/'' || val) FROM (SELECT * FROM ' +
+      TableName + ' ORDER BY id)';
+    DS.Open;
+    Check(DS.Fields[0].AsString = Expected, Kind + ': expected ' + Expected +
+      ', got ' + DS.Fields[0].AsString);
+    DS.Close;
+  end;
+
+begin
+  WriteLn('Testing millisecond precision for SQLite ', Kind);
+  TableName := 'events_' + Kind;
+  Whole := DatePrefix + '10:17:26';
+  Fractional := Whole + '.456';
+  Conn.ExecuteDirect('INSERT INTO ' + TableName + ' VALUES (' + QuotedStr(Whole) +
+    ',''whole''),(' + QuotedStr(Fractional) + ',''target'')');
+  CDS.ReadOnly := False;
+
+  // Truncating the original key would delete a different, existing row.
+  DS.SQL.Text := 'SELECT * FROM ' + TableName + ' WHERE val=''target''';
+  CDS.Open;
+  CDS.Delete;
+  CDS.ApplyUpdates(0);
+  CDS.Close;
+  CheckRows(Whole + '/whole');
+
+  DS.SQL.Text := 'SELECT * FROM ' + TableName;
+  CDS.Open;
+  ChangeValue('first');
+  CDS.ApplyUpdates(0);
+  CDS.Close;
+  CheckRows(Whole + '/first');
+
+  DS.SQL.Text := 'SELECT * FROM ' + TableName;
+  CDS.Open;
+  CDS.Edit;
+  CDS.FieldByName('id').AsDateTime := CDS.FieldByName('id').AsDateTime + EncodeTime(0, 0, 0, 7);
+  CDS.Post;
+  CDS.ApplyUpdates(0);
+  CDS.Close;
+  CheckRows(Whole + '.007/first');
+
+  DS.SQL.Text := 'SELECT * FROM ' + TableName;
+  CDS.Open;
+  ChangeValue('edited');
+  CDS.ApplyUpdates(0);
+  CDS.Close;
+  CheckRows(Whole + '.007/edited');
+  CDS.ReadOnly := True;
+end;
+
 procedure CheckConnectionChanges;
 const
   Query = 'SELECT * FROM shared WHERE id=1';
@@ -653,6 +711,9 @@ begin
     Conn.ExecuteDirect('CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, email TEXT)');
     Conn.ExecuteDirect('CREATE TABLE pairs (a INTEGER, b INTEGER, val VARCHAR(12), PRIMARY KEY (a,b))');
     Conn.ExecuteDirect('CREATE TABLE dates ("CURRENT_DATE" VARCHAR(12) PRIMARY KEY, val VARCHAR(12))');
+    Conn.ExecuteDirect('CREATE TABLE events_DATETIME (id DATETIME PRIMARY KEY, val VARCHAR(12))');
+    Conn.ExecuteDirect('CREATE TABLE events_TIMESTAMP (id TIMESTAMP PRIMARY KEY, val VARCHAR(12))');
+    Conn.ExecuteDirect('CREATE TABLE events_TIME (id TIME PRIMARY KEY, val VARCHAR(12))');
     Conn.ExecuteDirect('CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, val VARCHAR(12))');
     Conn.ExecuteDirect('CREATE TABLE counters (id INT PRIMARY KEY, val VARCHAR(12), ' +
       'counter INTEGER NOT NULL, s SMALLINT, w WORD)');
@@ -742,6 +803,9 @@ begin
       CheckRowIdentity;
       CheckAutoIncKeys;
       CheckWideIntegers;
+      CheckTimeValues('DATETIME', '2025-01-01 ');
+      CheckTimeValues('TIMESTAMP', '2025-01-01 ');
+      CheckTimeValues('TIME', '');
       CheckOldPrefixColumns;
       CheckPartialSave(0);
       CheckPartialSave(-1);

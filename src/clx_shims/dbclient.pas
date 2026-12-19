@@ -43,13 +43,33 @@ type
     property ReadOnly;
   end;
 
+function FormatSQLDateTime(AType: TFieldType; const AValue: TDateTime): string;
+
 implementation
 
-uses Provider, FPSQLScanner, SqlExpr, SQLDB, SQLite3Dyn, StrUtils;
+uses Provider, FPSQLScanner, SqlExpr, SQLDB, SQLite3Dyn, StrUtils, DateUtils;
 
 type
   // Access to the protected TableName of the source query.
   TSQLQueryAccess = class(TCustomSQLQuery);
+
+function FormatSQLDateTime(AType: TFieldType; const AValue: TDateTime): string;
+var
+  Mask: string;
+begin
+  case AType of
+    ftDate: Exit(FormatDateTime('yyyy"-"mm"-"dd', AValue));
+    ftTime: Mask := 'hh":"nn":"ss';
+    ftDateTime, ftTimeStamp: Mask := 'yyyy"-"mm"-"dd" "hh":"nn":"ss';
+  else
+    raise EDatabaseError.Create('Expected a date or time field.');
+  end;
+  // SQLite compares ISO text keys literally. Dropping milliseconds may
+  // match a different row, and appending .000 would miss whole seconds.
+  if MilliSecondOf(AValue) <> 0 then
+    Mask := Mask + '"."zzz';
+  Result := FormatDateTime(Mask, AValue);
+end;
 
 { TCustomClientDataSet }
 
@@ -256,12 +276,8 @@ var
       P.AssignFieldValue(AField, V)
     else
       case AField.DataType of
-        ftDate:
-          P.AsString := FormatDateTime('yyyy"-"mm"-"dd', VarToDateTime(V));
-        ftTime:
-          P.AsString := FormatDateTime('hh":"nn":"ss', VarToDateTime(V));
-        ftDateTime, ftTimeStamp:
-          P.AsString := FormatDateTime('yyyy"-"mm"-"dd" "hh":"nn":"ss', VarToDateTime(V));
+        ftDate, ftTime, ftDateTime, ftTimeStamp:
+          P.AsString := FormatSQLDateTime(AField.DataType, VarToDateTime(V));
       else
         P.AssignFieldValue(AField, V);
       end;
