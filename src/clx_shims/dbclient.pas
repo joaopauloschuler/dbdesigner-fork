@@ -9,6 +9,7 @@ type
   private
     FProviderName: string;
     FSourceDataSet: TDataSet;
+    FCopyingProviderRows: Boolean;
     FTableName: string;
     FPrimaryKeyFields: string;
     procedure SetProviderName(const Value: string);
@@ -16,6 +17,7 @@ type
     procedure CopyProviderFlags;
   protected
     procedure CreateFields; override;
+    procedure DoBeforePost; override;
     // Delphi's TDataSetProvider resolved the change log of the client dataset
     // into UPDATE/INSERT/DELETE statements on the provider's connection;
     // TBufDataset itself only raises "ApplyRecUpdate not supported"
@@ -252,6 +254,30 @@ begin
   inherited CreateFields;
 end;
 
+procedure TCustomClientDataSet.DoBeforePost;
+var
+  i: Integer;
+  Field: TField;
+  EmptyMemo: TBufBlobField;
+begin
+  // CopyFromDataset writes memos through a stream. FPC treats a zero-byte
+  // write as Clear, but the provider is still on this row and knows whether
+  // the memo was NULL. Restore empty strings before posting the copied row.
+  if FCopyingProviderRows then
+    for i := 0 to Fields.Count - 1 do
+    begin
+      Field := Fields[i];
+      if (Field.DataType = ftMemo) and Field.IsNull and
+        not FSourceDataSet.FieldByName(Field.FieldName).IsNull then
+      begin
+        EmptyMemo := Default(TBufBlobField);
+        EmptyMemo.BlobBuffer := GetNewBlobBuffer;
+        SetFieldData(Field, @EmptyMemo);
+      end;
+    end;
+  inherited DoBeforePost;
+end;
+
 procedure TCustomClientDataSet.Open;
 var
   WasReadOnly, SourceWasActive: Boolean;
@@ -282,7 +308,12 @@ begin
   WasReadOnly := ReadOnly;
   ReadOnly := False;
   try
-    CopyFromDataset(FSourceDataSet, True);
+    FCopyingProviderRows := True;
+    try
+      CopyFromDataset(FSourceDataSet, True);
+    finally
+      FCopyingProviderRows := False;
+    end;
     // The Append/Post of every copied row went into the change log; without
     // the merge each fetched row is a pending insert and ApplyUpdates would
     // INSERT the whole result again ("Duplicate entry ... for key PRIMARY").
