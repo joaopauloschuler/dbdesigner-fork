@@ -565,11 +565,13 @@ begin
       (theColumn.Field.DataType=ftFixedChar)or
       (theColumn.Field.DataType=ftWideString)then
       theColumn.Width:=120
+    //Allow for milliseconds even if the first row has whole seconds.
     else if(theColumn.Field.DataType=ftDateTime)or
       (theColumn.Field.DataType=ftTimeStamp)then
-      theColumn.Width:=110
-    else if(theColumn.Field.DataType=ftDate)or
-      (theColumn.Field.DataType=ftTime)then
+      theColumn.Width:=DBGrid.Canvas.TextWidth('2000-12-31 23:59:59.999')+5
+    else if(theColumn.Field.DataType=ftTime)then
+      theColumn.Width:=DBGrid.Canvas.TextWidth('23:59:59.999')+5
+    else if(theColumn.Field.DataType=ftDate)then
       theColumn.Width:=80
     else
       theColumn.Width:=50;
@@ -3073,12 +3075,8 @@ begin
       Text:=''
     else
       case F.DataType of
-        ftDate:
-          Text:=FormatDateTime('yyyy"-"mm"-"dd', F.AsDateTime);
-        ftTime:
-          Text:=FormatDateTime('hh":"nn":"ss', F.AsDateTime);
-        ftDateTime, ftTimeStamp:
-          Text:=FormatDateTime('yyyy"-"mm"-"dd" "hh":"nn":"ss', F.AsDateTime);
+        ftDate, ftTime, ftDateTime, ftTimeStamp:
+          Text:=FormatSQLDateTime(F.DataType, F.AsDateTime);
         ftFloat, ftCurrency, ftBCD, ftFMTBcd:
         begin
           Text:=F.AsString;
