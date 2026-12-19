@@ -330,6 +330,23 @@ begin
   end;
 end;
 
+procedure TestMySQLScriptBoundaries;
+var
+  SQL: string;
+begin
+  // The line-based splitter can be tested without connecting to a server.
+  DMDB.SQLConn.DriverName := 'MYSQL';
+  SQL := 'SELECT ''O\''Brien'';' + LineEnding + 'SELECT "a\"b";' + LineEnding +
+    'SELECT ''path\\'';' + LineEnding + '# isn''t SQL' + LineEnding + 'SELECT 1;';
+  Check(DMDB.GetFirstSQLCmdFromScript(SQL) = 'SELECT ''O\''Brien''',
+    'MySQL escaped apostrophe merged commands');
+  Check(DMDB.GetFirstSQLCmdFromScript(SQL) = 'SELECT "a\"b"',
+    'MySQL escaped double quote merged commands');
+  Check(DMDB.GetFirstSQLCmdFromScript(SQL) = 'SELECT ''path\\''',
+    'MySQL escaped backslash merged commands');
+  Check(DMDB.GetFirstSQLCmdFromScript(SQL) = 'SELECT 1', 'Missing last MySQL command');
+end;
+
 procedure TestScriptBoundaries;
 begin
   DMDB.SQLConn.ExecuteDirect('CREATE TABLE "O''Brien"(id INTEGER PRIMARY KEY)');
@@ -392,6 +409,9 @@ begin
     SQL := 'SELECT ''one;two''; INSERT INTO notes VALUES (''ignored'');';
     Check(DMDB.GetFirstSQLCmdFromScript(SQL) = 'SELECT ''one;two''', 'Expected first SELECT only');
     Check(Trim(SQL) = 'INSERT INTO notes VALUES (''ignored'');', 'Missing script remainder');
+    SQL := 'SELECT ''path\''; SELECT 1;';
+    Check(DMDB.GetFirstSQLCmdFromScript(SQL) = 'SELECT ''path\''',
+      'SQLite treated a backslash as an escape');
     SQL := 'SELECT 1; -- end' + LineEnding + '/* ; */;';
     Check((DMDB.GetFirstSQLCmdFromScript(SQL) = 'SELECT 1') and (SQL = ''),
       'Comments or empty statements left in script');
@@ -517,6 +537,7 @@ begin
     DMMain.LoadTranslatedMessages;
     DMEER := TDMEER.Create(Application);
     DMDB := TDMDB.Create(Application);
+    TestMySQLScriptBoundaries;
     DMDB.SQLConn.DriverName := 'SQLite';
     DMDB.SQLConn.Params.Values['Database'] := ':memory:';
     DMDB.SQLConn.Open;

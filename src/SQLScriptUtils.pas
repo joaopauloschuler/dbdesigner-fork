@@ -25,18 +25,21 @@ unit SQLScriptUtils;
 interface
 
 // Pass a trimmed line and carry ClosingDelimiter from one line to the next.
-// False marks a standalone -- or // comment outside a quoted value or block.
-function ScanSQLScriptLine(const Line: string; var ClosingDelimiter: string): Boolean;
+// False marks a standalone --, // or MySQL # comment outside a quote or block.
+function ScanSQLScriptLine(const Line: string; var ClosingDelimiter: string;
+  IsMySQL: Boolean = False): Boolean;
 
 implementation
 
 // Track only whether the end of the line is inside quotes or a block
 // comment. A doubled quote closes and immediately reopens the literal.
-function ScanSQLScriptLine(const Line: string; var ClosingDelimiter: string): Boolean;
+function ScanSQLScriptLine(const Line: string; var ClosingDelimiter: string;
+  IsMySQL: Boolean): Boolean;
 var i: Integer;
 begin
   Result:=(ClosingDelimiter<>'') or
-    ((Copy(Line, 1, 2)<>'//') and (Copy(Line, 1, 2)<>'--'));
+    ((Copy(Line, 1, 2)<>'//') and (Copy(Line, 1, 2)<>'--') and
+    not (IsMySQL and (Copy(Line, 1, 1)='#')));
   if not Result then
     Exit;
 
@@ -45,7 +48,10 @@ begin
   begin
     if ClosingDelimiter<>'' then
     begin
-      if (Line[i]=ClosingDelimiter[1]) and
+      // MySQL's default SQL mode permits backslash escapes in strings.
+      if IsMySQL and (Line[i]='\') and (ClosingDelimiter[1] in ['''', '"']) then
+        Inc(i)
+      else if (Line[i]=ClosingDelimiter[1]) and
         (Copy(Line, i, Length(ClosingDelimiter))=ClosingDelimiter) then
       begin
         Inc(i, Length(ClosingDelimiter)-1);
@@ -56,6 +62,7 @@ begin
       case Line[i] of
         '''', '"', '`': ClosingDelimiter:=Line[i];
         '[': ClosingDelimiter:=']';
+        '#': if IsMySQL then Break;
         '-': if Copy(Line, i, 2)='--' then Break;
         '/': if Copy(Line, i, 2)='/*' then
           begin

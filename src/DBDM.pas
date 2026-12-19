@@ -1082,7 +1082,7 @@ end;
 function TDMDB.GetFirstSQLCmdFromScript(var cmds: String): String;
 var theCmdList: TStringList;
   cmd, closingDelimiter, trimmedLine: string;
-  cmdComplete: Boolean;
+  cmdComplete, isMySQL: Boolean;
   Cursor: Integer;
 begin
   if UseSQLiteSplitter(SQLConn) then
@@ -1099,11 +1099,12 @@ begin
     cmd:='';
     cmdComplete:=False;
     closingDelimiter:='';
+    isMySQL:=Pos('mysql', LowerCase(SQLConn.DriverName))>0;
 
     while(theCmdList.Count>0)and(Not(cmdComplete))do
     begin
       trimmedLine:=Trim(theCmdList[0]);
-      if ScanSQLScriptLine(trimmedLine, closingDelimiter) then
+      if ScanSQLScriptLine(trimmedLine, closingDelimiter, isMySQL) then
       begin
         //Add line to command
         if(cmd<>'')then
