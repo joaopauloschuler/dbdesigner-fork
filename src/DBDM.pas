@@ -153,7 +153,7 @@ implementation
 
 {$R *.lfm}
 
-uses DBConnSelect, MainDM;
+uses DBConnSelect, MainDM, FmtBCD;
 
 procedure TDMDB.DataModuleCreate(Sender: TObject);
 begin
@@ -802,6 +802,23 @@ begin
   end;
 end;
 
+function InsertNumberLiteral(Field: TField): string;
+var
+  Settings: TFormatSettings;
+begin
+  Settings:=DefaultFormatSettings;
+  Settings.DecimalSeparator:='.';
+  case Field.DataType of
+    ftBCD:
+      Result:=CurrToStr(Field.AsCurrency, Settings);
+    ftFmtBCD:
+      Result:=BCDToStr(Field.AsBCD, Settings);
+  else
+    // SQLDB stores both Float and Currency fields as Double.
+    Result:=FloatToStrF(Field.AsFloat, ffGeneral, 17, 0, Settings);
+  end;
+end;
+
 function InsertFieldLiteral(Field: TField): string;
 begin
   if Field.IsNull then
@@ -810,6 +827,8 @@ begin
   case Field.DataType of
     ftBoolean:
       Result:=IntToStr(Ord(Field.AsBoolean));
+    ftFloat, ftCurrency, ftBCD, ftFmtBCD:
+      Result:=InsertNumberLiteral(Field);
     ftSmallint, ftInteger, ftWord, ftLargeint, ftAutoInc:
       begin
         Result:=Field.AsString;

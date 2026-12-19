@@ -282,6 +282,34 @@ begin
   DMDB.SQLConn.ExecuteDirect('DROP TABLE flags');
 end;
 
+procedure TestInsertNumbers;
+var
+  SavedSeparator, Separator: Char;
+begin
+  DMDB.SQLConn.ExecuteDirect('CREATE TABLE nums(measure REAL, amount DECIMAL(10,2), ' +
+    'price CURRENCY, rate DECIMAL(16,8), precise REAL, label TEXT)');
+  DMDB.SQLConn.ExecuteDirect('INSERT INTO nums VALUES ' +
+    '(12.75, 45.63, -0.5, 0.12345678, 1.2345678901234567, ''12,75'')');
+  SavedSeparator := DefaultFormatSettings.DecimalSeparator;
+  try
+    for Separator in ['.', ','] do
+    begin
+      WriteLn('Testing numeric INSERTs with decimal separator ', Separator);
+      DefaultFormatSettings.DecimalSeparator := Separator;
+      CheckInsertRow('nums',
+        'measure = 12.75 AND typeof(measure) = ''real'' AND ' +
+        'amount = 45.63 AND typeof(amount) = ''real'' AND ' +
+        'price = -0.5 AND typeof(price) = ''real'' AND ' +
+        'rate = 0.12345678 AND typeof(rate) = ''real'' AND ' +
+        'precise = 1.2345678901234567 AND typeof(precise) = ''real'' AND ' +
+        'label = ''12,75'' AND typeof(label) = ''text''');
+    end;
+  finally
+    DefaultFormatSettings.DecimalSeparator := SavedSeparator;
+  end;
+  DMDB.SQLConn.ExecuteDirect('DROP TABLE nums');
+end;
+
 procedure CheckInsertTarget(const SelectSQL, Target: string);
 var
   Inserts: string;
@@ -349,6 +377,7 @@ begin
 
     TestInsertNulls;
     TestInsertBooleans;
+    TestInsertNumbers;
     TestInsertTargets;
     TestTextDefaults;
     TestCompositeForeignKey('(a,b,c)', '', 'a=x,b=y,c=z', '(1,2,3)');
