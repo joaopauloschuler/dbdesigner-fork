@@ -980,10 +980,22 @@ begin
       theCol.DatatypeParams:=TEERColumn(EERTable.Columns[DragStartRow-1]).DatatypeParams;
     end
     else
+    begin
       EERTable.Columns.Move(DragStartRow-1, ARow-1);
+      //Row alone leaves a Shift selection intact if the destination
+      //already has focus (e.g. dragging a flag cell).
+      TColumnGridAccess(ColumnGrid).SelectActive:=False;
+      ColumnGrid.Row:=ARow;
+      ColumnGrid.Selection:=Rect(ColumnGrid.Col, ARow, ColumnGrid.Col, ARow);
+    end;
 
     ColumnGrid.Invalidate;
   end;
+
+  //The LCL still sends MouseUp after a drop, even on the same row.
+  //Consume the press so the release cannot toggle a flag or option.
+  if Source=ColumnGrid then
+    DragStartRow:=0;
 end;
 
 procedure TEditorTableForm.TableNameEdKeyDown(Sender: TObject;
@@ -1760,6 +1772,7 @@ begin
   if Source=ColumnGrid then
   begin
     theCol:=TEERColumn(EERTable.Columns[DragStartRow-1]);
+    DragStartRow:=0;
     if theIndex.Columns.IndexOf(IntToStr(theCol.Obj_id))=-1 then
     begin
       theIndex.Columns.Add(IntToStr(theCol.Obj_id));

@@ -13,14 +13,22 @@ closing the editor.
    on **NN** and **AI** too. No column should move, change, or be created,
    and no exception should appear. Dragging a real row to any of these
    empty areas or the header should also leave the table unchanged.
-3. Click **AI** on `groupname` and verify the check mark moves. Click the
+3. Drag `groupname` by its name onto the first row's **AI** cell. It should
+   move to row 1 with **AI** still on `idproductgroup`. Drag it back onto
+   the second name. Press Enter without clicking and verify the editor
+   opens on `groupname` in row 2. Press Enter again to finish. Repeat
+   with drops over the key icon, **NN** and an option. No flag should toggle.
+4. Click **AI** on `groupname` and verify the check mark moves. Click the
    first name and Shift-click the second to select both. Double-click the
    blank name cell and enter a new name. Press Enter and check that one
    column was added and a new blank row remains.
-4. Drag `groupname` by its name onto the first name to move it. Drag it to
+5. Drag `groupname` by its name onto the first name to move it. Drag it to
    the **PRIMARY** index's column list and verify it appears once. Reorder
    the two entries within the list. Drag a datatype from the palette onto a
    populated row and check that its type changes.
-5. Open the linked `News` table. Resize a heading, drag one name onto
+6. Drag a name onto **AI** in its own row. The flags and order should stay
+   unchanged. Hold Ctrl+Shift and drag one name onto another row's **AI**
+   cell. Only the destination datatype and its parameters should change.
+7. Open the linked `News` table. Resize a heading, drag one name onto
    another and try a palette drop. Widths should remain adjustable and the
    read-only table's order, datatypes and flags should stay unchanged.
