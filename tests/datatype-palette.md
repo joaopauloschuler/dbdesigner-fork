@@ -21,6 +21,12 @@ and `<COMMON_DATATYPE ID="909" />` after the first common datatype in a fresh
 copy. Move the last **GUID** onto **Varchar(45)**. Save and check that the
 common IDs begin with `5, 36, 909, 8` and end with `33, 36, 34, 35`.
 
+Right-click the last **GUID** and choose **Del from Common Datatypes**.
+Save and check that the IDs still begin with `5, 36, 909, 8` and now end
+with `33, 34, 35`. On a copy with both **GUID** rows, select **TEXT** in
+**Common**, then delete **GUID** via **All Types → Delete Datatype**.
+Confirm and save. Common should still include `28` and contain no `36`.
+
 ## Empty space and datatype selection
 
 1. Open a fresh copy of `order.xml`. In **All Types**, expand **Date and

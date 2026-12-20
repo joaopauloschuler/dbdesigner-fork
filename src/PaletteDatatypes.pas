@@ -556,20 +556,29 @@ end;
 procedure TPaletteDataTypesForm.DelDatatypefromCommonDatatypesMIClick(
   Sender: TObject);
 var p: integer;
+  theDT: TEERDatatype;
 begin
-  if(GetActiveDatatype<>nil)then
+  if PageControl.ActivePage=CommonDatatypesSheet then
+    p:=CommonModelIndex(CommonDataTypesListView.Selected)
+  else
   begin
-    p:=EERModel.CommonDataType.IndexOf(IntToStr(GetActiveDatatype.id));
-    if(p>-1)then
-      EERModel.CommonDataType.Delete(p);
-
-    DisplayDataTypes(EERModel);
+    // All Types identifies only the datatype, so remove its first occurrence.
+    theDT:=GetActiveDatatype;
+    if theDT=nil then
+      Exit;
+    p:=EERModel.CommonDataType.IndexOf(IntToStr(theDT.id));
   end;
+
+  if p<0 then
+    Exit;
+
+  EERModel.CommonDataType.Delete(p);
+  DisplayDataTypes(EERModel);
 end;
 
 procedure TPaletteDataTypesForm.DeleteDatatypeMIClick(Sender: TObject);
 var theDT: TEERDatatype;
-  id, i, j: integer;
+  id, CommonID, i, j: integer;
 begin
   theDT:=GetActiveDatatype;
 
@@ -582,10 +591,12 @@ begin
       'The datatype will be replaced by the default datatype if it is used in existing tables.', 234, theDT.TypeName),
       mtConfirmation, [mbYes, mbNo], 0)=mrYes)then
     begin
-      //Delete from common Datatypes
-      DelDatatypefromCommonDatatypesMIClick(self);
-
       id:=theDT.id;
+
+      // Deleting the datatype invalidates every occurrence in Common.
+      for i:=EERModel.CommonDataType.Count-1 downto 0 do
+        if TryStrToInt(EERModel.CommonDataType[i], CommonID) and (CommonID=id) then
+          EERModel.CommonDataType.Delete(i);
 
       //Replace datatype in Tables
       for i:=0 to EERModel.ComponentCount-1 do
