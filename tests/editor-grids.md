@@ -39,3 +39,15 @@ closing the editor.
    height, then widen the window until all fields fit. Both manual widths
    should hold. Drag the **DataType** divider past its left edge and check
    that the field stays visible and can be widened again.
+9. Reopen `productgroup`. Edit **Comments** and resize the window while
+   typing. The editor should follow the cell and retain the text. Widen
+   **Column Name** until **Comments** is offscreen. Select a name, press End
+   then Enter and check that the editor opens over **Comments**.
+10. Widen **DataType** and check that its dropdown fills the cell. Widen
+    **Column Name** until **DataType** is offscreen. Add a name on the blank
+    row and press Enter. The dropdown should appear on the new row under
+    **DataType**, even after resizing the window.
+11. Open `onlinecustomer`. Edit the first name, wheel over another cell until
+    the first row scrolls away, then scroll back. The unfinished text should
+    return in the same cell. Scroll it away again and click another row.
+    Only the original row should change. Repeat with **DataType**.

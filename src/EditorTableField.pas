@@ -82,6 +82,7 @@ begin
   inherited Create(Sender);
 
   BorderStyle:=bsNone;
+  AutoSize:=False;
   Color:=$00E6E7FF;
   Visible:=False;
 
@@ -125,7 +126,6 @@ end;
 
 procedure TEditorTableFieldEdit.SetData(TableEd: TEditorTableForm; theCol, theRow: integer; NewName: string = '');
 var theStr: string;
-  i,  xpos: integer;
 begin
   TableEditor:=TableEd;
 
@@ -134,15 +134,7 @@ begin
 
   Text:='';
 
-  xpos:=0;
-  for i:=0 to Col-1 do
-    xpos:=xpos+TableEditor.ColumnGrid.ColWidths[i];
-
-  Left:=TableEditor.MidLeftPnl.Width+xpos+3;
-  Top:=TableEditor.MidPnl.Top+
-    19*(TableEditor.ColumnGrid.Row-TableEditor.ColumnGrid.TopRow+1)+4;
-  Width:=TableEditor.ColumnGrid.ColWidths[Col]-2;
-  Height:=16;
+  TableEditor.PositionCellEditor(Self, Col, Row+1);
 
   if(NewName<>'')then
     Text:=NewName

@@ -50,7 +50,7 @@ type
     procedure DoKeyDown(Sender: TObject; var Key: Word;
       Shift: TShiftState);
     procedure SetData(theEERModel: TEERModel; theTableEditor: TForm; theTableColumn: TEERColumn; theDatatype: TEERDatatype;
-      DatatypeParams: string; winleft: integer = -1; wintop: integer = -1);
+      DatatypeParams: string);
     function GetDatatype: TEERDatatype;
     function GetParams: string;
     procedure ApplyChanges(mode: integer = -1);
@@ -88,17 +88,10 @@ begin
   BevelInner:=bvNone;
   BevelOuter:=bvNone;
 
-
-  Width:=118;
-  Height:=18;
-
-
   DatatypeCBox:=TComboBox.Create(Sender);
   DatatypeCBox.Parent:=self;
-  DatatypeCBox.Left:=0;
-  DatatypeCBox.Top:=-1;
-  DatatypeCBox.Width:=118;
-  DatatypeCBox.Height:=20;
+  DatatypeCBox.AutoSize:=False;
+  DatatypeCBox.Align:=alClient;
   DatatypeCBox.Style:=csDropDown;
   DatatypeCBox.AutoComplete:=True;
 
@@ -112,7 +105,7 @@ begin
 end;
 
 procedure TEditorTableFieldDatatypeInplaceEditor.SetData(theEERModel: TEERModel; theTableEditor: TForm; theTableColumn: TEERColumn; theDatatype: TEERDatatype;
-  DatatypeParams: string; winleft: integer = -1; wintop: integer = -1);
+  DatatypeParams: string);
 var
   i: integer;
 begin
@@ -120,9 +113,6 @@ begin
   Datatype:=theDatatype;
   TableEditor:=theTableEditor;
   TableColumn:=theTableColumn;
-
-  Left:=winleft;
-  Top:=wintop;
 
   //Add datatypes
   DatatypeCBox.Items.Clear;

@@ -234,6 +234,7 @@ type
     IndexDragStartRow: integer;
     LastClickedCol: integer;
     CustomColumnWidths: Boolean;
+    FDoCellEdit: Boolean;
 
     UndoXML: string;
 
@@ -243,6 +244,8 @@ type
     function GetColumnDrop(Source: TObject; X, Y: Integer; out ARow: Integer;
       out Datatype: TEERDatatype): Boolean;
     function CanDropOnIndex(Source: TObject): Boolean;
+    procedure SetDoCellEdit(Value: Boolean);
+    procedure ColumnGridViewChanged(Sender: TObject);
   public
     { Public declarations }
     EERModel: TEERModel;
@@ -251,7 +254,9 @@ type
     EditorTableFieldEdit: TEdit;
     EditorTableFieldDatatypeInplaceEditor: TEditorTableFieldDatatypeInplaceEditor;
 
-    DoCellEdit: Boolean;
+    property DoCellEdit: Boolean read FDoCellEdit write SetDoCellEdit;
+    procedure PositionCellEditor(Editor: TControl; ACol, ARow: Integer;
+      Reveal: Boolean = True);
   end;
 
 var
@@ -296,6 +301,8 @@ begin
   ColumnGrid.ColCount:=9;
   //Otherwise MouseToCell maps whitespace to the last row or column.
   ColumnGrid.AllowOutboundEvents:=False;
+  ColumnGrid.OnTopLeftChanged:=ColumnGridViewChanged;
+  ColumnGrid.OnChangeBounds:=ColumnGridViewChanged;
   IndexDragStartRow:=-1;
   //Column Icon
   ColumnGrid.ColWidths[0]:=20;
@@ -1154,6 +1161,59 @@ begin
   EditCellStr('');
 end;
 
+procedure TEditorTableForm.SetDoCellEdit(Value: Boolean);
+begin
+  FDoCellEdit:=Value;
+  //The default wheel action moves the grid cursor underneath the editor.
+  if Value then
+    ColumnGrid.MouseWheelOption:=mwGrid
+  else
+    ColumnGrid.MouseWheelOption:=mwCursor;
+end;
+
+procedure TEditorTableForm.PositionCellEditor(Editor: TControl; ACol, ARow: Integer;
+  Reveal: Boolean);
+var Cell, View: TRect;
+  P: TPoint;
+begin
+  Cell:=ColumnGrid.CellRect(ACol, ARow);
+  View:=ColumnGrid.ClientRect;
+  View.Top:=ColumnGrid.CellRect(0, 0).Bottom;
+  if Reveal then
+  begin
+    //An edit can start with the target outside the current viewport.
+    if (Cell.Left<View.Left)or(Cell.Right>View.Right) then
+      ColumnGrid.LeftCol:=ACol;
+    if (Cell.Top<View.Top)or(Cell.Bottom>View.Bottom) then
+      ColumnGrid.TopRow:=ARow;
+    Cell:=ColumnGrid.CellRect(ACol, ARow);
+  end;
+  if Editor=EditorTableFieldEdit then
+    InflateRect(Cell, -1, -1);
+  //Clip to the data area. Hiding an editor on scroll would fire OnExit,
+  //and GTK gives even a zero-sized control a pixel over the header.
+  if not IntersectRect(Cell, Cell, View) then
+  begin
+    Editor.Left:=-Editor.Width;
+    Exit;
+  end;
+  P:=ColumnGrid.ClientToParent(Cell.TopLeft, Editor.Parent);
+  Editor.SetBounds(P.X, P.Y, Cell.Width, Cell.Height);
+end;
+
+procedure TEditorTableForm.ColumnGridViewChanged(Sender: TObject);
+var Edit: TEditorTableFieldEdit;
+begin
+  if not DoCellEdit then
+    Exit;
+  Edit:=TEditorTableFieldEdit(EditorTableFieldEdit);
+  if Edit.Visible then
+    PositionCellEditor(Edit, Edit.Col, Edit.Row+1, False)
+  else if EditorTableFieldDatatypeInplaceEditor.Visible then
+    PositionCellEditor(EditorTableFieldDatatypeInplaceEditor, 3,
+      EERTable.Columns.IndexOf(EditorTableFieldDatatypeInplaceEditor.TableColumn)+1, False);
+end;
+
 procedure TEditorTableForm.EditDatatype;
 begin
   if(TableReadOnly)then
@@ -1168,13 +1228,12 @@ begin
 
       DoCellEdit:=False;
 
+      //After naming a new column the grid cursor is still on Column Name.
+      PositionCellEditor(EditorTableFieldDatatypeInplaceEditor, 3, ColumnGrid.Row);
       EditorTableFieldDatatypeInplaceEditor.SetData(EERModel, self,
         TEERColumn(EERTable.Columns[ColumnGrid.Row-1]),
         EERModel.GetDataType(TEERColumn(EERTable.Columns[ColumnGrid.Row-1]).idDatatype),
-        TEERColumn(EERTable.Columns[ColumnGrid.Row-1]).DatatypeParams,
-        MidLeftPnl.Width+ColumnGrid.ColWidths[0]+ColumnGrid.ColWidths[1]+ColumnGrid.ColWidths[2]+1,
-        MidPnl.Top+19*(ColumnGrid.Row-ColumnGrid.TopRow+1)+2);
-
+        TEERColumn(EERTable.Columns[ColumnGrid.Row-1]).DatatypeParams);
 
       DoCellEdit:=True;
     end;
@@ -2098,6 +2157,7 @@ begin
   if ColumnGrid.ColWidths[Index]<MinWidth then
     ColumnGrid.ColWidths[Index]:=MinWidth;
   CustomColumnWidths:=True;
+  ColumnGridViewChanged(Sender);
 end;
 
 procedure TEditorTableForm.FormResize(Sender: TObject);
@@ -2110,6 +2170,7 @@ begin
   begin
     ColumnGrid.ColWidths[1]:=(Width-702) div 4+104;
     ColumnGrid.ColWidths[8]:=(Width-702) div 4*3+100;
+    ColumnGridViewChanged(Sender);
   end;
 
   //PageControlTitle
