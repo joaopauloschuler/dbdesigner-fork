@@ -60,6 +60,7 @@ type
   private
     TableEditor: TForm;
     EERModel: TEERModel;
+    InitialText: string;
   public
     { Public declarations }
     Datatype: TEERDatatype;
@@ -125,7 +126,7 @@ begin
 
   if(theDatatype.ParamRequired)and(Pos('(', DatatypeCBox.Text)=0)then
     DatatypeCBox.Text:=DatatypeCBox.Text+'()';
-
+  InitialText:=DatatypeCBox.Text;
 
   Show;
   BringToFront;
@@ -241,7 +242,11 @@ procedure TEditorTableFieldDatatypeInplaceEditor.ApplyChanges(mode: integer = -1
 var theDatatype: TEERDatatype;
   i: Integer;
 begin
-  theDatatype:=GetDatatype;
+  //Parentheses can belong to the type name itself (e.g. Varchar(45)).
+  //Only parse edited text so an unchanged type keeps its ID and options.
+  theDatatype:=nil;
+  if DatatypeCBox.Text<>InitialText then
+    theDatatype:=GetDatatype;
 
   if(theDatatype<>nil)and
     (theDatatype<>Datatype)then

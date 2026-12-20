@@ -101,6 +101,16 @@ the step says otherwise.
     Press Enter and Delete. Both columns should remain. Repeat from the
     first **Column Name** with Down in place of Tab. Check that Shift+Up
     then selects the blank row and `groupname` only.
+20. In a disposable copy of `order.xml`, enable **BINARY** on
+    `productgroup.groupname`. Open **DataType** with Enter and press Tab
+    without typing. Repeat by clicking another row instead of pressing Tab.
+    **BINARY** should stay checked both times. Repeat on `forumpost.title`.
+    Apply and save the copy. In the XML, column 443 should retain
+    `idDatatype="34"` and empty `DatatypeParams`, while column 1189 should
+    retain `idDatatype="20"` and `DatatypeParams="(45)"`. Select just the
+    digits in the type of `title`, replace them with 72 and check that
+    **BINARY** stays on. Clear **BINARY** on `groupname` and type `TINYINT`
+    for its type. The length should disappear and **UNSIGNED** should be on.
 
 ## Relation Editor
 
