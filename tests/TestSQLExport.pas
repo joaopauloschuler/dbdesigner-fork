@@ -2,14 +2,13 @@ program TestSQLExport;
 {$I DBDesigner4.inc}
 
 // SQL export test: loads bin/Examples/order.xml into a TEERModel and prints
-// the CREATE TABLE statement of every table.
+// the CREATE TABLE statement of every table, then checks an XML round trip.
 //
 // Build:  lazbuild tests/TestSQLExport.lpi
 // Run:    bin/TestSQLExport        (from the repository root)
 //
-// The exit code is 0 only when the model loaded and every table produced a
-// CREATE TABLE statement. Failures are written to stdout and end with exit
-// code 1; the program never shows a dialog.
+// The exit code is 0 only when the export and round trip both pass.
+// Failures are written to stdout and end with exit code 1.
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
@@ -55,6 +54,76 @@ begin
   WriteLn('FAILED: the program asked for a message dialog: ', DialogMessage);
   Halt(1);
   Result := EscapeResult;
+end;
+
+procedure Check(Condition: Boolean; const MessageText: string);
+begin
+  if not Condition then
+    raise Exception.Create(MessageText);
+end;
+
+procedure TestModelRoundTrip(Source: TEERModel);
+const
+  ExpectedPrefix = 'ação';
+  ExpectedComments = 'C:\new\notes\'#13#10'More notes';
+  QueryPosition = 'SQL Commands/XML round trip';
+  ExpectedQuery = 'SELECT ''C:\new\notes'''#13#10'FROM productgroup';
+var
+  TempFile: string;
+  ProductGroup: TEERTable;
+
+  function GroupNameColumn(ATable: TEERTable): TEERColumn;
+  begin
+    Result := TEERColumn(ATable.GetColumnByName('groupname'));
+    Check(Result <> nil, 'Missing column productgroup.groupname');
+  end;
+
+  procedure RoundTrip(const ExpectedDefault: string);
+  var
+    Reloaded: TEERModel;
+    SavedTable: TEERTable;
+    QueryIndex: Integer;
+  begin
+    GroupNameColumn(ProductGroup).DefaultValue := ExpectedDefault;
+    Source.SaveToFile(TempFile);
+    Reloaded := TEERModel.Create(Source.Owner);
+    try
+      Reloaded.Parent := Source.Parent;
+      Reloaded.LoadFromFile(TempFile);
+      SavedTable := TEERTable(Reloaded.GetEERObjectByName(EERTable, 'productgroup'));
+      Check(SavedTable <> nil, 'Missing productgroup after reload');
+      Check(SavedTable.GetTablePrefix = ExpectedPrefix,
+        'XML round trip changed table prefix to ' + SavedTable.GetTablePrefix);
+      Check(SavedTable.GetSQLTableName = ExpectedPrefix + '.productgroup',
+        'XML round trip changed qualified name to ' + SavedTable.GetSQLTableName);
+      Check(GroupNameColumn(SavedTable).DefaultValue = ExpectedDefault,
+        'XML round trip changed default ' + ExpectedDefault);
+      Check(SavedTable.Comments = ExpectedComments,
+        'XML round trip changed backslashes or line breaks in table comments');
+      QueryIndex := Reloaded.GetStoredSQLCmdIndex(ct_SQLCmd, QueryPosition);
+      Check(QueryIndex >= 0, 'Missing stored query after reload');
+      Check(TStoredSQLCmd(Reloaded.StoredSQLCmds[QueryIndex]).SQLText = ExpectedQuery,
+        'XML round trip changed backslashes or line breaks in stored SQL');
+    finally
+      Reloaded.Free;
+    end;
+  end;
+
+begin
+  WriteLn('Testing model XML round trip');
+  ProductGroup := TEERTable(Source.GetEERObjectByName(EERTable, 'productgroup'));
+  Check(ProductGroup <> nil, 'Missing productgroup in example model');
+  ProductGroup.TablePrefix := Source.TablePrefix.Add(ExpectedPrefix);
+  ProductGroup.Comments := ExpectedComments;
+  Source.StoredSQLCmds.Add(TStoredSQLCmd.Create(ct_SQLCmd, QueryPosition, ExpectedQuery));
+  TempFile := GetTempFileName(GetTempDir(False), 'dbd');
+  try
+    // Double decoding corrupts \a and can open a read-error dialog for \1.
+    RoundTrip(QuotedStr('C:\archive\files'));
+    RoundTrip(QuotedStr('C:\1\files'));
+  finally
+    DeleteFile(TempFile);
+  end;
 end;
 
 begin
@@ -168,8 +237,10 @@ begin
         ExitCode := 1;
       end
       else
-        //WriteLn('SUCCESS: SQL export test complete');
+      begin
+        TestModelRoundTrip(Model);
         WriteLn('SUCCESS: SQL export test complete, ', TableCount, ' tables');
+      end;
     finally
       ParentForm.Free;
     end;

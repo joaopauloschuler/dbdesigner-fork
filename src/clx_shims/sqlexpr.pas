@@ -28,10 +28,13 @@ type
     FVendorLib: string;
     FTableScope: TTableScopes;
     FActiveStatements: Integer;
+    FSessionToken: IInterface;
     procedure SetDriverNameEx(const Value: string);
     procedure UpdateConnectorType;
     procedure ApplyParamsToConnection;
     function MySQLRealConnectError: string;
+  protected
+    procedure DoInternalConnect; override;
   public
     constructor Create(AOwner: TComponent); override;
     procedure Open;
@@ -39,6 +42,7 @@ type
     procedure ExecuteDirect(const ASQL: string); reintroduce;
     procedure ReleaseIdleTransaction;
     property ActiveStatements: Integer read FActiveStatements;
+    property SessionToken: IInterface read FSessionToken;
   published
     property DriverName: string read FDriverName write SetDriverNameEx;
     property GetDriverFunc: string read FGetDriverFunc write FGetDriverFunc;
@@ -55,6 +59,7 @@ type
     function GetSQLConnection: TSQLConnection;
     procedure SetSQLConnection(Value: TSQLConnection);
   protected
+    procedure InternalInitFieldDefs; override;
     procedure InternalClose; override;
   public
     procedure SetSchemaInfo(SchemaType: Integer; const SchemaObjectName, SchemaPattern: string); reintroduce;
@@ -164,6 +169,15 @@ procedure TSQLConnection.SetDriverNameEx(const Value: string);
 begin
   FDriverName := Value;
   UpdateConnectorType;
+end;
+
+procedure TSQLConnection.DoInternalConnect;
+begin
+  inherited DoInternalConnect;
+  // Buffered results can outlive a physical connection. Give each successful
+  // connect a distinct identity that clients can retain without keeping the
+  // connection itself (or its credentials) alive.
+  FSessionToken := TInterfacedObject.Create;
 end;
 
 procedure TSQLConnection.UpdateConnectorType;
@@ -326,6 +340,27 @@ begin
 end;
 
 { TSQLDataSet }
+
+procedure TSQLDataSet.InternalInitFieldDefs;
+var
+  i: Integer;
+begin
+  inherited InternalInitFieldDefs;
+  if (FieldCount <> 0) or (SQLConnection = nil) or
+    not SameText(SQLConnection.ConnectorType, 'SQLite3') then
+    Exit;
+
+  // SQLite can store signed 64-bit integers even in SMALLINT columns.
+  // SQLDB uses sqlite3_column_int for these types, truncating keys and
+  // values before the client sees them.
+  for i := 0 to FieldDefs.Count - 1 do
+    if FieldDefs[i].DataType in [ftAutoInc, ftInteger, ftSmallInt, ftWord] then
+    begin
+      if FieldDefs[i].DataType = ftAutoInc then
+        FieldDefs[i].Required := False; // SQLite generates an omitted key.
+      FieldDefs[i].DataType := ftLargeInt;
+    end;
+end;
 
 procedure TSQLDataSet.InternalClose;
 var

@@ -1199,7 +1199,7 @@ type
 
 implementation
 
-uses MainDM, EERDM;
+uses MainDM, EERDM, SQLScriptUtils;
 
 // -----------------------------------------------
 // Implementation of the MAIN-Class
@@ -3740,7 +3740,7 @@ var Parser: TXmlParser;
       begin
         if(Parser.CurName='TABLEPREFIX')then
         begin
-          TablePrefix.Add(Parser.CurAttr.Value('Name'));
+          TablePrefix.Add(DMMain.DecodeXMLText(Parser.CurAttr.Value('Name')));
         end
         else
           break;
@@ -9609,6 +9609,7 @@ function TEERTable.GetSQLColumnCreateDefCode(i: integer;
 var s: string;
   j: integer;
   theDatatype: TEERDatatype;
+  DefVal, ColumnTags: string;
   defaultTag:string;
   NullTag:string;
   ColComment:string;
@@ -9670,19 +9671,31 @@ begin
   end;
 
   // default value
-  if(TEERColumn(Columns[i]).DefaultValue<>'')then
-    if(Not(DMEER.AddQuotesToDefVals))then
-      defaultTag:='DEFAULT '+TEERColumn(Columns[i]).DefaultValue
-    else
-      defaultTag:='DEFAULT '''+TEERColumn(Columns[i]).DefaultValue+'''';
-
-  if (DefaultBeforeNotNull) then
+  DefVal:=TEERColumn(Columns[i]).DefaultValue;
+  if(DefVal<>'')then
   begin
-    s := s+' '+defaultTag+' '+NullTag+' ';
-  end else
-  begin
-    s := s+' '+NullTag+' '+defaultTag+' ';
+    if DMEER.AddQuotesToDefVals and
+      not ((DatabaseType='SQLite') and (Length(DefVal)>=2) and
+        (DefVal[1]='''') and (DefVal[Length(DefVal)]='''')) then
+      DefVal:=''''+DefVal+'''';
+    defaultTag:='DEFAULT '+DefVal;
   end;
+
+  if DefaultBeforeNotNull then
+    ColumnTags:=defaultTag+' '+NullTag
+  else
+    ColumnTags:=NullTag+' '+defaultTag;
+
+  if DatabaseType='SQLite' then
+  begin
+    //Trim only the separators, preserving spaces inside quoted literals.
+    s:=TrimRight(s);
+    ColumnTags:=Trim(ColumnTags);
+    if ColumnTags<>'' then
+      s:=s+' '+ColumnTags;
+  end
+  else
+    s:=s+' '+ColumnTags+' ';
 
   // auto increment
   if(TEERColumn(Columns[i]).AutoInc)then
@@ -9721,14 +9734,6 @@ begin
     begin
       s := s+' COMMENT '''+ColComment+''' ';
     end;
-  end;
-
-  //SQLite: single blanks, no trailing blanks
-  if DatabaseType = 'SQLite' then
-  begin
-    while(Pos('  ', s)>0)do
-      s:=StringReplace(s, '  ', ' ', [rfReplaceAll]);
-    s:=TrimRight(s);
   end;
 
   GetSQLColumnCreateDefCode:=s;
@@ -10038,7 +10043,7 @@ begin
         theColumn.OptionSelected[k]:=
           (theXMLTable.COLUMNS.COLUMN[j].OPTIONSELECTED[k].Value=1);
 
-      theColumn.DefaultValue:=DMMain.DecodeXMLText(DMMain.DecodeXMLText(theXMLTable.COLUMNS.COLUMN[j].DefaultValue));
+      theColumn.DefaultValue:=DMMain.DecodeXMLText(theXMLTable.COLUMNS.COLUMN[j].DefaultValue);
 
       theColumn.Comments:=DMMain.DecodeXMLText(theXMLTable.COLUMNS.COLUMN[j].Comments);
 
@@ -10158,7 +10163,7 @@ var s: string;
             theColumn.IsForeignKey:=False;
           end;
 
-          theColumn.DefaultValue:=DMMain.DecodeXMLText(DMMain.DecodeXMLText(theXMLParser.CurAttr.Value('DefaultValue')));
+          theColumn.DefaultValue:=DMMain.DecodeXMLText(theXMLParser.CurAttr.Value('DefaultValue'));
 
           theColumn.Comments:=DMMain.DecodeXMLText(theXMLParser.CurAttr.Value('Comments'));
 
@@ -14532,19 +14537,26 @@ end;
 function TEERTable.TidySQLiteScript(const Script: string): string;
 var theLines: TStringList;
   i, emptyRun: integer;
-  Line: string;
+  Line, closingDelimiter: string;
+  inQuote: Boolean;
 begin
   Result:='';
   theLines:=TStringList.Create;
   try
     theLines.Text:=Script;
 
+    closingDelimiter:='';
     emptyRun:=0;
     for i:=0 to theLines.Count-1 do
     begin
-      Line:=TrimRight(theLines[i]);
+      Line:=theLines[i];
+      ScanSQLScriptLine(Trim(Line), closingDelimiter);
+      // Trailing spaces and blank lines are data while a quote stays open.
+      inQuote:=(closingDelimiter<>'') and (closingDelimiter<>'*/');
+      if not inQuote then
+        Line:=TrimRight(Line);
 
-      if(Line='')then
+      if (Line='') and not inQuote then
         inc(emptyRun)
       else
         emptyRun:=0;

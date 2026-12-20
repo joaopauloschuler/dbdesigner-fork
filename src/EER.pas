@@ -331,27 +331,40 @@ end;
 
 procedure TEERForm.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
 var Res: TModalResult;
+  ModelLabel: string;
+  NeedsSaveAs: Boolean;
 begin
   CanClose:=True;
 
   if(EERModel.IsChanged)then
   begin
+    // On application exit the model being queried can be hidden.
+    NeedsSaveAs:=(EERModel.ModelFilename='')or
+      (CompareText(Copy(EERModel.ModelFilename, 1, Length('Noname')), 'Noname')=0);
+    ModelLabel:=EERModel.GetModelName;
+    if not NeedsSaveAs then
+      ModelLabel:=ModelLabel+' ('+EERModel.ModelFilename+')';
+
     DMMain.NormalizeStayOnTopForms;
 
-    Res:=MessageDlg(DMMain.GetTranslatedMessage('The model has not been saved. '+
+    Res:=MessageDlg(ModelLabel+LineEnding+LineEnding+DMMain.GetTranslatedMessage('The model has not been saved. '+
       'Do you want to save the model before closing?', 194), mtConfirmation, [mbYes, mbNo, mbCancel], 0);
 
     DMMain.RestoreStayOnTopForms;
 
     if(Res=mrYes)then
     begin
-      if(EERModel.ModelFilename='')or(CompareText(Copy(EERModel.ModelFilename, 1, Length('Noname')), 'Noname')=0)then
+      if NeedsSaveAs then
         CanClose:=SaveAs
       else
+      begin
         EERModel.SaveToFile(EERModel.ModelFilename);
+        EERModel.IsChanged:=False;
+        DMEER.RefreshSavedImg;
+      end;
     end
-    else if(Res=mrCancel)then
-      CanClose:=False;
+    else
+      CanClose:=(Res=mrNo);
   end;
 end;
 

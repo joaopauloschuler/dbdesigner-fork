@@ -175,7 +175,6 @@ type
     procedure FormClose(Sender: TObject; var Action: TCloseAction);
 
     function SetTable(theTable: TEERTable): Boolean;
-    procedure ApplyChanges;
     procedure GetDBConnSBtnClick(Sender: TObject);
     procedure TableCBoxChange(Sender: TObject);
     procedure SubmitBtnClick(Sender: TObject);
@@ -305,6 +304,8 @@ type
 
     theHintWindow: THintWindow;
     theHintPauseTmr: TTimer;
+
+    function TryApplyChanges(ShowStatus: Boolean = False): Boolean;
   public
     { Public declarations }
 {$IFDEF USE_SYNEDIT}
@@ -441,12 +442,10 @@ end;
 procedure TEditorQueryForm.FormClose(Sender: TObject;
   var Action: TCloseAction);
 begin
-  //Apply last changes
-  if(OutputClientDataSet.Active)then
-    if(OutputClientDataSet.ChangeCount>0)then
-      OutputClientDataSet.ApplyUpdates(-1);
-
-  Action:=caFree;
+  if TryApplyChanges then
+    Action:=caFree
+  else
+    Action:=caNone;
 end;
 
 procedure TEditorQueryForm.FormResize(Sender: TObject);
@@ -469,12 +468,14 @@ var theTables: TStringList;
 begin
   SetTable:=False;
 
+  if(theTable=nil)then
+    Exit;
+  if not TryApplyChanges then
+    Exit;
+
   DBGrid.Columns.Clear;
   DBMemo.DataField:='';
   DBImage.DataField:='';
-
-  if(theTable=nil)then
-    Exit;
 
   theEERTable:=theTable;
   theEERModel:=TEERModel(theEERTable.Parent);
@@ -506,11 +507,6 @@ begin
   else
   begin
     SetTable:=True;
-
-    //Apply changes before closing
-    if(OutputClientDataSet.Active)then
-      if(OutputClientDataSet.ChangeCount>0)then
-        OutputClientDataSet.ApplyUpdates(-1);
 
     OutputQry.Close;
     OutputClientDataSet.Close;
@@ -569,11 +565,13 @@ begin
       (theColumn.Field.DataType=ftFixedChar)or
       (theColumn.Field.DataType=ftWideString)then
       theColumn.Width:=120
+    //Allow for milliseconds even if the first row has whole seconds.
     else if(theColumn.Field.DataType=ftDateTime)or
       (theColumn.Field.DataType=ftTimeStamp)then
-      theColumn.Width:=110
-    else if(theColumn.Field.DataType=ftDate)or
-      (theColumn.Field.DataType=ftTime)then
+      theColumn.Width:=DBGrid.Canvas.TextWidth('2000-12-31 23:59:59.999')+5
+    else if(theColumn.Field.DataType=ftTime)then
+      theColumn.Width:=DBGrid.Canvas.TextWidth('23:59:59.999')+5
+    else if(theColumn.Field.DataType=ftDate)then
       theColumn.Width:=80
     else
       theColumn.Width:=50;
@@ -593,9 +591,40 @@ begin
   DBGridColEnter(self);
 end;
 
-procedure TEditorQueryForm.ApplyChanges;
+function TEditorQueryForm.TryApplyChanges(ShowStatus: Boolean): Boolean;
 begin
-  //
+  Result:=True;
+  if not OutputClientDataSet.Active then
+    Exit;
+
+  try
+    //Flush the active editor before counting changes. CheckBrowseMode
+    //cancels an untouched row instead of posting a blank insert.
+    OutputClientDataSet.CheckBrowseMode;
+    if OutputClientDataSet.ChangeCount=0 then
+    begin
+      if ShowStatus then
+        DMGUI.SetStatusCaption('No changes to apply.');
+      Exit;
+    end;
+
+    //Never open a connection to save a buffered result.
+    if (DMDB.CurrentDBConn=nil) or not DMDB.SQLConn.Connected then
+      raise EDatabaseError.Create('The database connection is closed.');
+
+    OutputClientDataSet.ApplyUpdates(0);
+    if ShowStatus then
+      DMGUI.SetStatusCaption('Changes applied. '+
+        FormatFloat('##,###,##0', OutputClientDataSet.ChangeCount)+' pending change(s).');
+  except
+    on x: Exception do
+    begin
+      Result:=False;
+      DMGUI.SetStatusCaption('Could not apply all changes.');
+      MessageDlg('ERROR while applying the changes to the database: '+#13#10#13#10+
+        x.Message, mtError, [mbOk], 0);
+    end;
+  end;
 end;
 
 procedure TEditorQueryForm.GetDBConnSBtnClick(Sender: TObject);
@@ -609,34 +638,13 @@ begin
   theTable:=TEERModel(theEERTable.Parent).GetEERObjectByName(EERTable, TableCBox.Items[TableCBox.ItemIndex]);
 
   if(theTable<>nil)then
-    SetTable(theTable);
+    if not SetTable(theTable) then
+      TableCBox.ItemIndex:=TableCBox.Items.IndexOf(theEERTable.ObjName);
 end;
 
 procedure TEditorQueryForm.SubmitBtnClick(Sender: TObject);
 begin
-  if(OutputClientDataSet.Active)then
-  begin
-    //Post the cell that is still being edited
-    if(OutputClientDataSet.State in [dsEdit, dsInsert])then
-      OutputClientDataSet.Post;
-
-    if(OutputClientDataSet.ChangeCount>0)then
-    begin
-      try
-        //the DBClient shim resolves the change log into UPDATE/INSERT/DELETE
-        //statements (model-edit-bug-catalog #43); the first error aborts
-        OutputClientDataSet.ApplyUpdates(0);
-      except
-        on x: Exception do
-          MessageDlg('ERROR while applying the changes to the database: '+#13#10#13#10+
-            x.Message, mtError, [mbOk], 0);
-      end;
-      DMGUI.SetStatusCaption('Changes applied. '+
-        FormatFloat('##,###,##0', OutputClientDataSet.ChangeCount)+' pending change(s).');
-    end
-    else
-      DMGUI.SetStatusCaption('No changes to apply.');
-  end;
+  TryApplyChanges(True);
 end;
 
 procedure TEditorQueryForm.CancelBtnClick(Sender: TObject);
@@ -998,6 +1006,9 @@ var i, Output, HistoryCount, totalRowsAffected: integer;
   cmds, s: string;
   StartExecTime, EndExecTime: TDateTime;
 begin
+  if not TryApplyChanges then
+    Exit;
+
   //when not connected to DB, connect now
   if(DMDB.CurrentDBConn=nil)then
   begin
@@ -1021,12 +1032,6 @@ begin
     DBGrid.Columns.Clear;
     DBMemo.DataField:='';
     DBImage.DataField:='';
-
-
-    //Apply changes before closing
-    if(OutputClientDataSet.Active)then
-      if(OutputClientDataSet.ChangeCount>0)then
-        OutputClientDataSet.ApplyUpdates(-1);
 
     OutputQry.Close;
     OutputClientDataSet.Close;
@@ -3070,12 +3075,8 @@ begin
       Text:=''
     else
       case F.DataType of
-        ftDate:
-          Text:=FormatDateTime('yyyy"-"mm"-"dd', F.AsDateTime);
-        ftTime:
-          Text:=FormatDateTime('hh":"nn":"ss', F.AsDateTime);
-        ftDateTime, ftTimeStamp:
-          Text:=FormatDateTime('yyyy"-"mm"-"dd" "hh":"nn":"ss', F.AsDateTime);
+        ftDate, ftTime, ftDateTime, ftTimeStamp:
+          Text:=FormatSQLDateTime(F.DataType, F.AsDateTime);
         ftFloat, ftCurrency, ftBCD, ftFMTBcd:
         begin
           Text:=F.AsString;

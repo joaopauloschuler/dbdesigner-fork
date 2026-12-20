@@ -1747,16 +1747,18 @@ begin
 end;
 
 procedure TMainForm.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
-//var i: integer;
+var i: Integer;
 begin
   CanClose:=True;
 
-  {for i:=MDIChildCount-1 downto 0 do
-  begin
-    TEERForm(MDIChildren[I]).FormCloseQuery(self, CanClose);
-    if(CanClose=false)then
-      break;
-  end;}
+  // Embedded models are outside the LCL's MDI close checks. Query only,
+  // so a later cancellation leaves all models open.
+  for i:=EERFormCount-1 downto 0 do
+    if not EERFormAt(i).CloseQuery then
+    begin
+      CanClose:=False;
+      Exit;
+    end;
 end;
 
 procedure TMainForm.RefreshTmrTimer(Sender: TObject);
@@ -2053,6 +2055,7 @@ var Pint: ^Integer;
   pos: integer;
   theModel: TEERModel;
   theEERObj: TEERObj;
+  NewQueryForm: Boolean;
 begin
   //Catch UserDefined Msg
   Result := False;
@@ -2082,10 +2085,9 @@ begin
     begin
       //Only one table editor at the same time
       EditorQueryForm:=TEditorQueryForm(DMMain.GetFormByName('EditorTableDataForm'));
-      if(EditorQueryForm=nil)then
-        EditorQueryForm:=TEditorQueryForm.Create(self)
-      else
-        EditorQueryForm.ApplyChanges;
+      NewQueryForm:=EditorQueryForm=nil;
+      if NewQueryForm then
+        EditorQueryForm:=TEditorQueryForm.Create(self);
 
       if(EditorQueryForm.SetTable(QCustomEvent_data(QCustomEventH(Event))))then
       begin
@@ -2099,7 +2101,7 @@ begin
         except
         end;
       end
-      else
+      else if NewQueryForm then
         EditorQueryForm.Free;
     end;
 

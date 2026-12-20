@@ -153,7 +153,7 @@ implementation
 
 {$R *.lfm}
 
-uses DBConnSelect, MainDM;
+uses DBConnSelect, MainDM, FmtBCD, SQLScriptUtils, SQLite3Dyn, StrUtils;
 
 procedure TDMDB.DataModuleCreate(Sender: TObject);
 begin
@@ -802,19 +802,55 @@ begin
   end;
 end;
 
+function InsertNumberLiteral(Field: TField): string;
+var
+  Settings: TFormatSettings;
+begin
+  Settings:=DefaultFormatSettings;
+  Settings.DecimalSeparator:='.';
+  case Field.DataType of
+    ftBCD:
+      Result:=CurrToStr(Field.AsCurrency, Settings);
+    ftFmtBCD:
+      Result:=BCDToStr(Field.AsBCD, Settings);
+  else
+    // SQLDB stores both Float and Currency fields as Double.
+    Result:=FloatToStrF(Field.AsFloat, ffGeneral, 17, 0, Settings);
+  end;
+end;
+
+function InsertFieldLiteral(Field: TField): string;
+begin
+  if Field.IsNull then
+    Exit('NULL');
+
+  case Field.DataType of
+    ftBoolean:
+      Result:=IntToStr(Ord(Field.AsBoolean));
+    ftFloat, ftCurrency, ftBCD, ftFmtBCD:
+      Result:=InsertNumberLiteral(Field);
+    ftSmallint, ftInteger, ftWord, ftLargeint, ftAutoInc:
+      begin
+        Result:=Field.AsString;
+        if Result='' then
+          Result:='0';
+      end;
+    ftDate, ftTime, ftDateTime, ftTimeStamp:
+      Result:=QuotedStr(FormatSQLDateTime(Field.DataType, Field.AsDateTime));
+  else
+    Result:=''''+DMMain.ReplaceText(Field.AsString, '''', '''''')+'''';
+  end;
+end;
+
 function TDMDB.GetRecordsAsInserts(SQLCmd: string; theQry: TClientDataSet; limit: integer = 0): string;
 var insertHeader, inserts, tablename, s: string;
   i, reccount: integer;
 begin
-  //Get Table name after FROM
-  //SQLCmd:=theQry.SQL.Text;
-  s:=Copy(SQLCmd, Pos('FROM ', UpperCase(SQLCmd))+5, Length(SQLCmd));
-  if(Pos(#13#10, s)>0)then
-    tablename:=Copy(s, 1, Pos(#13#10, s)-1);
-
-  if(Pos(' ', s)>0)then
-    tablename:=Copy(s, 1, Pos(' ', s)-1);
-
+  // Use the table SQLDB identified when fetching the rows. The editor
+  // may have changed since then. Fall back for buffers without metadata.
+  tablename:=theQry.SourceTableName;
+  if(tablename='')then
+    tablename:=SQLConn.GetStatementInfo(SQLCmd).TableName;
 
   //Build Fieldnames
   s:='INSERT INTO '+tablename+'(';
@@ -838,30 +874,7 @@ begin
       s:='';
       for i:=0 to theQry.Fields.Count-1 do
       begin
-        if(theQry.Fields[i].DataType=ftSmallint)or
-          (theQry.Fields[i].DataType=ftInteger)or
-          (theQry.Fields[i].DataType=ftWord)or
-          (theQry.Fields[i].DataType=ftLargeint)or
-          (theQry.Fields[i].DataType=ftAutoInc)then
-        begin
-          if(theQry.Fields[i].AsString<>'')then
-            s:=s+theQry.Fields[i].AsString
-          else
-            s:=s+'0';
-        end
-        else if(theQry.Fields[i].DataType=ftString)or
-          (theQry.Fields[i].DataType=ftFixedChar)or
-          (theQry.Fields[i].DataType=ftWideString)then
-          s:=s+''''+DMMain.ReplaceText(theQry.Fields[i].AsString, '''', '''''')+''''
-        else if(theQry.Fields[i].DataType=ftDateTime)or
-          (theQry.Fields[i].DataType=ftTimeStamp)then
-          s:=s+''''+FormatDateTime('yyyy-mm-dd hh:nn:ss', theQry.Fields[i].AsDateTime)+''''
-        else if(theQry.Fields[i].DataType=ftDate)then
-          s:=s+''''+FormatDateTime('yyyy-mm-dd', theQry.Fields[i].AsDateTime)+''''
-        else if(theQry.Fields[i].DataType=ftTime)then
-          s:=s+''''+FormatDateTime('hh:nn:ss', theQry.Fields[i].AsDateTime)+''''
-        else
-          s:=s+''''+DMMain.ReplaceText(theQry.Fields[i].AsString, '''', '''''')+'''';
+        s:=s+InsertFieldLiteral(theQry.Fields[i]);
 
         if(i<theQry.Fields.Count-1)then
           s:=s+', ';
@@ -921,30 +934,7 @@ begin
       s:='';
       for i:=0 to theQry.Fields.Count-1 do
       begin
-        if(theQry.Fields[i].DataType=ftSmallint)or
-          (theQry.Fields[i].DataType=ftInteger)or
-          (theQry.Fields[i].DataType=ftWord)or
-          (theQry.Fields[i].DataType=ftLargeint)or
-          (theQry.Fields[i].DataType=ftAutoInc)then
-        begin
-          if(theQry.Fields[i].AsString<>'')then
-            s:=s+theQry.Fields[i].AsString
-          else
-            s:=s+'0';
-        end
-        else if(theQry.Fields[i].DataType=ftString)or
-          (theQry.Fields[i].DataType=ftFixedChar)or
-          (theQry.Fields[i].DataType=ftWideString)then
-          s:=s+''''+DMMain.ReplaceText(theQry.Fields[i].AsString, '''', '''''')+''''
-        else if(theQry.Fields[i].DataType=ftDateTime)or
-          (theQry.Fields[i].DataType=ftTimeStamp)then
-          s:=s+''''+FormatDateTime('yyyy-mm-dd hh:nn:ss', theQry.Fields[i].AsDateTime)+''''
-        else if(theQry.Fields[i].DataType=ftDate)then
-          s:=s+''''+FormatDateTime('yyyy-mm-dd', theQry.Fields[i].AsDateTime)+''''
-        else if(theQry.Fields[i].DataType=ftTime)then
-          s:=s+''''+FormatDateTime('hh:nn:ss', theQry.Fields[i].AsDateTime)+''''
-        else
-          s:=s+''''+DMMain.ReplaceText(theQry.Fields[i].AsString, '''', '''''')+'''';
+        s:=s+InsertFieldLiteral(theQry.Fields[i]);
 
         if(i<theQry.Fields.Count-1)then
           s:=s+', ';
@@ -965,52 +955,168 @@ begin
   GetRecordsAsInsertsTSQLQuery:=inserts;
 end;
 
+function UseSQLiteSplitter(Conn: TSQLConnection): Boolean;
+begin
+  Result:=Conn.Connected and SameText(Conn.ConnectorType, 'SQLite3') and
+    Assigned(sqlite3_complete);
+end;
+
+// SQLDB prepares only the first statement. Let SQLite decide which
+// semicolons terminate it (in particular, keep CREATE TRIGGER intact).
+function NextSQLiteCommand(var Script: string; var Cursor: Integer): string;
+const
+  UTF8BOM = #$EF#$BB#$BF;
+var
+  Start, Stop: Integer;
+  AtLineStart, HasBOM: Boolean;
+  Quote: Char;
+  BlankTerminator: string;
+
+  function AtToken(const Token: string): Boolean;
+  begin
+    Result:=(Script[Cursor]=Token[1]) and (Copy(Script, Cursor, Length(Token))=Token);
+  end;
+
+  procedure FinishIfComplete(const Terminator: string);
+  var Candidate: string;
+  begin
+    if Start=0 then Exit;
+    Candidate:=Copy(Script, Start, Cursor-Start)+Terminator;
+    // SQLite accepts a UTF-8 BOM as whitespace, but sqlite3_complete
+    // can miss CREATE TRIGGER if a BOM precedes either keyword.
+    if HasBOM then Candidate:=StringReplace(Candidate, UTF8BOM, ' ', [rfReplaceAll]);
+    if sqlite3_complete(PAnsiChar(Candidate))=1 then
+    begin
+      Result:=TrimRight(Copy(Script, Start, Cursor-Start));
+      Start:=0;
+    end;
+  end;
+
+begin
+  Result:='';
+  Start:=0;
+  AtLineStart:=True;
+  HasBOM:=False;
+  // For a blank line, probe with TRIGGER; instead of just a semicolon.
+  // SQLite considers that complete after ordinary SQL, but incomplete
+  // after CREATE [TEMP] and within the trigger. Never execute the probe.
+  BlankTerminator:=#10'TRIGGER;';
+  while Cursor<=Length(Script) do
+  begin
+    case Script[Cursor] of
+      #9, #12, ' ': ;
+      #10, #13:
+        begin
+          if AtLineStart then FinishIfComplete(BlankTerminator);
+          // SQL.Text treats a lone CR as a line break too. SQLite needs
+          // an LF to terminate -- comments when checking the candidate.
+          if Script[Cursor]=#13 then
+          begin
+            if (Cursor<Length(Script)) and (Script[Cursor+1]=#10) then
+              Inc(Cursor)
+            else
+              Script[Cursor]:=#10;
+          end;
+          AtLineStart:=True;
+        end;
+      ';':
+        if Start<>0 then
+        begin
+          FinishIfComplete(';');
+          // Past the header, allow a blank line after the final END.
+          BlankTerminator:=#10';';
+        end;
+    else
+      begin
+        // The editor also accepts standalone // comment lines.
+        if AtLineStart and AtToken('//') then
+        begin
+          Script[Cursor]:='-';
+          Script[Cursor+1]:='-';
+        end;
+        AtLineStart:=False;
+        if AtToken('--') then
+        begin
+          while (Cursor<=Length(Script)) and not (Script[Cursor] in [#10, #13]) do
+            Inc(Cursor);
+          Continue;
+        end
+        else if AtToken('/*') then
+        begin
+          Stop:=PosEx('*/', Script, Cursor+2);
+          if Stop=0 then Stop:=Length(Script);
+          Cursor:=Stop+1;
+        end
+        else if AtToken(UTF8BOM) then
+        begin
+          HasBOM:=True;
+          Inc(Cursor, 2);
+        end
+        else
+        begin
+          // Consume trailing comments and empty statements too, so the
+          // caller can tell whether there is another command to execute.
+          if Result<>'' then Exit;
+          if Start=0 then Start:=Cursor;
+          // Skip quoted text without probing every semicolon in a value.
+          if Script[Cursor] in ['''', '"', '`', '['] then
+          begin
+            Quote:=Script[Cursor];
+            if Quote='[' then Quote:=']';
+            Cursor:=PosEx(Quote, Script, Cursor+1);
+            if Cursor=0 then Cursor:=Length(Script);
+          end;
+        end;
+      end;
+    end;
+    Inc(Cursor);
+  end;
+  // Submit unterminated input too, so syntax errors reach the caller.
+  if Start<>0 then Result:=TrimRight(Copy(Script, Start, Cursor-Start));
+end;
+
 function TDMDB.GetFirstSQLCmdFromScript(var cmds: String): String;
 var theCmdList: TStringList;
-  cmd: string;
-  delimCount: integer;
-  cmdComplete, delimOpen, commentLine: Boolean;
+  cmd, closingDelimiter, trimmedLine: string;
+  cmdComplete, isMySQL: Boolean;
+  Cursor: Integer;
 begin
+  if UseSQLiteSplitter(SQLConn) then
+  begin
+    Cursor:=1;
+    Result:=NextSQLiteCommand(cmds, Cursor);
+    Delete(cmds, 1, Cursor-1);
+    Exit;
+  end;
+
   theCmdList:=TStringList.Create;
   try
     theCmdList.Text:=cmds;
     cmd:='';
     cmdComplete:=False;
-    delimOpen:=False;
+    closingDelimiter:='';
+    isMySQL:=Pos('mysql', LowerCase(SQLConn.DriverName))>0;
 
     while(theCmdList.Count>0)and(Not(cmdComplete))do
     begin
-      commentLine:=False;
-
-      if(Not(delimOpen))then
-        if(Copy(Trim(theCmdList[0]), 1, 2)='//')or
-          (Copy(Trim(theCmdList[0]), 1, 2)='--')then
-          commentLine:=True;
-
-      if(Not(commentLine))then
+      trimmedLine:=Trim(theCmdList[0]);
+      if ScanSQLScriptLine(trimmedLine, closingDelimiter, isMySQL) then
       begin
         //Add line to command
         if(cmd<>'')then
           cmd:=cmd+#13#10;
         cmd:=cmd+theCmdList[0];
 
-        delimCount:=DMMain.GetSubStringCountInString(theCmdList[0], '''');
-        if(delimCount mod 2=1)then
-          delimOpen:=Not(delimOpen);
-
-        //Check if this is the last cmd
-        if(theCmdList.Count>1)then
-          if((Copy(Trim(theCmdList[1]), 1, 1)='')and(Not(delimOpen)))then
-            cmdComplete:=True;
-
-        if(Copy(Trim(theCmdList[0]), Length(Trim(theCmdList[0])), 1)=';')then
-          cmdComplete:=True;
+        // Blank lines and trailing semicolons are data inside a literal.
+        if closingDelimiter='' then
+          cmdComplete:=((theCmdList.Count>1) and (Trim(theCmdList[1])='')) or
+            (Copy(trimmedLine, Length(trimmedLine), 1)=';');
       end;
 
       theCmdList.Delete(0);
 
       //Delete all empty lines till next cmd or Clear List
-      if(theCmdList.Count>0)then
+      if (closingDelimiter='') and (theCmdList.Count>0) then
       begin
         while(trim(theCmdList[0])='')and(theCmdList.Count>1)do
           theCmdList.Delete(0);
@@ -1022,7 +1128,7 @@ begin
     end;
 
     //Remove trailing ;
-    if(Copy(trim(cmd), Length(trim(cmd)), 1)=';')then
+    if (closingDelimiter='') and (Copy(trim(cmd), Length(trim(cmd)), 1)=';') then
       cmd:=Copy(trim(cmd), 1, Length(trim(cmd))-1);
 
     GetFirstSQLCmdFromScript:=cmd;
@@ -1034,15 +1140,23 @@ end;
 
 function TDMDB.ExecuteSQLCmdScript(cmds: String; Errors: TStrings = nil): integer;
 var ignoreScriptErrors: Boolean;
-  mRes, totalRowsAffected, RowsAffected: integer;
+  mRes, totalRowsAffected, RowsAffected, Cursor: integer;
+  cmd: string;
 begin
   ignoreScriptErrors:=False;
   totalRowsAffected:=0;
 
-  while(cmds<>'')do
+  Cursor:=1;
+  while Cursor<=Length(cmds) do
   begin
-    //Get first script and remove it from the cmds
-    OutputQry.SQL.Text:=GetFirstSQLCmdFromScript(cmds);
+    if UseSQLiteSplitter(SQLConn) then
+    begin
+      cmd:=NextSQLiteCommand(cmds, Cursor);
+      if cmd='' then Break;
+    end
+    else
+      cmd:=GetFirstSQLCmdFromScript(cmds);
+    OutputQry.SQL.Text:=cmd;
     try
       RowsAffected:=OutputQry.ExecSQL(True);
 
@@ -1055,7 +1169,7 @@ begin
           Errors.Add(Trim(OutputQry.SQL.Text)+#13#10+x.Message)
         else if(Not(ignoreScriptErrors))then
         begin
-          if(cmds='')then
+          if Cursor>Length(cmds) then
             MessageDlg(DMMain.GetTranslatedMessage('ERROR while executing Query: '+#13#10#13#10+'%s', 145,
               Trim(OutputQry.SQL.Text)+#13#10#13#10+
               x.Message), mtError, [mbOk], 0)
