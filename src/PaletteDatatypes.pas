@@ -427,6 +427,7 @@ end;
 
 function TPaletteDataTypesForm.GetCommonDrop(Source: TObject; X, Y: Integer;
   out FromIndex, ToIndex: Integer): Boolean;
+var i: Integer;
 begin
   Result:=False;
   if (Source<>CommonDataTypesListView) or
@@ -435,7 +436,13 @@ begin
 
   FromIndex:=CommonModelIndex(CommonDataTypesListView.Selected);
   ToIndex:=CommonModelIndex(CommonDataTypesListView.GetItemAt(X, Y));
-  Result:=(FromIndex>=0) and (ToIndex>=0) and (FromIndex<>ToIndex);
+  if (FromIndex<0) or (ToIndex<0) then
+    Exit;
+
+  // Moving within a run of identical IDs leaves the saved order unchanged.
+  for i:=Min(FromIndex, ToIndex) to Max(FromIndex, ToIndex)-1 do
+    if EERModel.CommonDataType[i]<>EERModel.CommonDataType[i+1] then
+      Exit(True);
 end;
 
 procedure TPaletteDataTypesForm.CommonDataTypesListViewDragDrop(Sender,
@@ -446,6 +453,7 @@ begin
     Exit;
 
   EERModel.CommonDataType.Move(FromIndex, ToIndex);
+  EERModel.ModelHasChanged;
   DisplayDataTypes(EERModel);
 end;
 
@@ -525,6 +533,7 @@ begin
     Exit;
 
   EERModel.CommonDataType.Delete(p);
+  EERModel.ModelHasChanged;
   DisplayDataTypes(EERModel);
 end;
 
@@ -565,6 +574,7 @@ begin
 
       //Remove from Datatypes
       EERModel.Datatypes.Delete(EERModel.Datatypes.IndexOf(theDT));
+      EERModel.ModelHasChanged;
 
       DisplayDataTypes(EERModel);
       EERModel.Refresh;
@@ -580,6 +590,7 @@ begin
     if(GetActiveDatatype<>nil)then
     begin
       EERModel.CommonDataType.Add(IntToStr(GetActiveDatatype.id));
+      EERModel.ModelHasChanged;
 
       DisplayDataTypes(EERModel);
     end;

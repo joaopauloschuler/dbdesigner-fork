@@ -27,6 +27,19 @@ with `33, 34, 35`. On a copy with both **GUID** rows, select **TEXT** in
 **Common**, then delete **GUID** via **All Types → Delete Datatype**.
 Confirm and save. Common should still include `28` and contain no `36`.
 
+## Saving Common changes on close
+
+1. Press **Ctrl+S** in a copy of `order.xml`. Drag **VARCHAR** above
+   **INTEGER** in **Common**. Choose **File → Close All**, then **Cancel**.
+   The model should stay open with **VARCHAR** first. Close again, choose
+   **Yes** and reopen to verify the order.
+2. Repeat separately after removing **VARCHAR** from **Common**, adding
+   **DATE** from **All Types**, and confirming **Delete Datatype** for
+   **VARCHAR**. Each change should persist after **Yes**. Only deletion
+   should change column `417` from datatype `20` to `5`.
+3. In a saved copy, switch tabs, drag a row onto itself or an adjacent
+   duplicate, and decline **Delete Datatype**. Expect no prompt on close.
+
 ## Empty space and datatype selection
 
 1. Open a fresh copy of `order.xml`. In **All Types**, expand **Date and
