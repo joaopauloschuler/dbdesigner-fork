@@ -160,6 +160,7 @@ type
     procedure ColumnGridSelectCell(Sender: TObject; ACol, ARow: Integer;
       var CanSelect: Boolean);
     procedure ColumnGridDragDrop(Sender, Source: TObject; X, Y: Integer);
+    procedure ColumnGridHeaderSized(Sender: TObject; IsColumn: Boolean; Index: Integer);
     procedure ColumnGridKeyDown(Sender: TObject; var Key: Word;
       Shift: TShiftState);
     procedure ColumnGridMouseDown(Sender: TObject; Button: TMouseButton;
@@ -232,6 +233,7 @@ type
     DragStartRow: integer;
     IndexDragStartRow: integer;
     LastClickedCol: integer;
+    CustomColumnWidths: Boolean;
 
     UndoXML: string;
 
@@ -2081,16 +2083,34 @@ begin
   PageControlTitleLbl.Caption:=PageControlTreeView.Selected.Text;
 end;
 
+procedure TEditorTableForm.ColumnGridHeaderSized(Sender: TObject; IsColumn: Boolean;
+  Index: Integer);
+var MinWidth: Integer;
+begin
+  if not IsColumn then
+    Exit;
+
+  //Keep room for a divider and a usable icon or text editor.
+  if Index in [0, 2, 4, 5] then
+    MinWidth:=20
+  else
+    MinWidth:=48;
+  if ColumnGrid.ColWidths[Index]<MinWidth then
+    ColumnGrid.ColWidths[Index]:=MinWidth;
+  CustomColumnWidths:=True;
+end;
+
 procedure TEditorTableForm.FormResize(Sender: TObject);
 begin
   //TableNameEd
   TableNameEd.Width:=Width-(702-164);
 
-  //Column Name
-  ColumnGrid.ColWidths[1]:=(Width-702) div 4+104;
-  //Column Comments
-  ColumnGrid.ColWidths[8]:=(Width-702) div 4*3+100;
-
+  //After a manual resize, widening the form should reveal more columns.
+  if not CustomColumnWidths then
+  begin
+    ColumnGrid.ColWidths[1]:=(Width-702) div 4+104;
+    ColumnGrid.ColWidths[8]:=(Width-702) div 4*3+100;
+  end;
 
   //PageControlTitle
   PageControlTitleShape.Width:=Width-(702-533);

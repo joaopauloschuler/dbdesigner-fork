@@ -32,3 +32,10 @@ closing the editor.
 7. Open the linked `News` table. Resize a heading, drag one name onto
    another and try a palette drop. Widths should remain adjustable and the
    read-only table's order, datatypes and flags should stay unchanged.
+8. Reopen `productgroup`. Widen the window and check that **Column Name**
+   and **Comments** grow. Return to the minimum window width, narrow
+   **Comments**, then widen **Column Name** until **Comments** is offscreen.
+   Scroll horizontally to **Comments** and back. Change just the window
+   height, then widen the window until all fields fit. Both manual widths
+   should hold. Drag the **DataType** divider past its left edge and check
+   that the field stays visible and can be widened again.
