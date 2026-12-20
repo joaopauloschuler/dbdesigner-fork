@@ -53,3 +53,20 @@ Repeat with `ApplicationFontSize` set to 8 and 12 on GTK2.
    row and **Home** should return to **Numeric Types**. Enlarge the palette
    and switch to **Common** and back. The first row should still be in view
    and the top-right arrow should open the options menu.
+
+## All types parameter hints
+
+1. In a fresh copy of `order.xml`, expand **Numeric Types**. Scroll down
+   and back. Check that `FLOAT(pre)` and `FLOAT[(len, dec)]` have distinct
+   captions on their own rows. Group names, `BOOL` and `Varchar(45)` should
+   stay unchanged, while **String Types** should include `VARCHAR(len)`.
+2. Click the closing punctuation on each FLOAT row. The highlight should
+   cover the entire caption. Double-click there and check that the editor
+   shows the name `FLOAT` with required `precision` on the first row and
+   optional `length` and `decimals` on the second.
+3. Drag from each suffix onto **productgroup.groupname**, saving after
+   each drop. Column `443` should have `idDatatype="7"` then `idDatatype="8"`.
+   Both datatype definitions should keep `TypeName="FLOAT"`.
+4. In a fresh copy, change `<PARAM Name="precision" />` to
+   `<PARAM Name="pr\195\169cision" />`. Expect `FLOAT(pré)` in the tree
+   and `précision` in the editor.

@@ -40,7 +40,7 @@ interface
 
 uses
   SysUtils, Types, Classes, Graphics, Controls, Forms, Dialogs,
-  StdCtrls, ExtCtrls, ComCtrls, ImgList, EERModel, StrUtils, Buttons,
+  StdCtrls, ExtCtrls, ComCtrls, ImgList, EERModel, Buttons,
   Menus, LCLType, Qt, EERDM;
 
 type
@@ -72,9 +72,6 @@ type
     AllDatatypesPBox: TPaintBox;
     procedure FormResize(Sender: TObject);
     procedure FormCreate(Sender: TObject);
-    procedure AllDataTypesTVCustomDrawItem(Sender: TCustomTreeView;
-      Node: TTreeNode; State: TCustomDrawState;
-      var DefaultDraw: Boolean);
 
     procedure DisplayDataTypes(theModel: TEERModel);
     procedure CommonDataTypesListViewCustomDrawItem(
@@ -125,7 +122,7 @@ var
 
 implementation
 
-uses EditorDatatype, Main, MainDM, PaletteDataTypesReplace;
+uses EditorDatatype, Main, MainDM, PaletteDataTypesReplace, LazUTF8;
 
 {$R *.lfm}
 
@@ -141,6 +138,27 @@ procedure TPaletteDataTypesForm.FormResize(Sender: TObject);
 begin
   OptionsImg.Left:=Width-OptionsImg.Width-1;
   OptionsImg.BringToFront;
+end;
+
+function DatatypeCaption(Datatype: TEERDatatype): string;
+var i: Integer;
+  Params: string;
+begin
+  Result:=Datatype.TypeName;
+  if (Datatype.ParamCount<=0) or (Datatype.ParamCount>Length(Datatype.Param)) then
+    Exit;
+
+  Params:='(';
+  for i:=0 to Datatype.ParamCount-1 do
+  begin
+    if i>0 then
+      Params:=Params+', ';
+    Params:=Params+UTF8Copy(Datatype.Param[i], 1, 3);
+  end;
+  Params:=Params+')';
+  if not Datatype.ParamRequired then
+    Params:='['+Params+']';
+  Result:=Result+Params;
 end;
 
 procedure TPaletteDataTypesForm.DisplayDataTypes(theModel: TEERModel);
@@ -207,12 +225,13 @@ begin
 
       for j:=0 to theModel.Datatypes.Count-1 do
       begin
-        if(TEERDatatype(theModel.Datatypes[j]).group=i)then
+        theDatatype:=TEERDatatype(theModel.Datatypes[j]);
+        if theDatatype.group=i then
         begin
-          TheTypeNode:=AllDataTypesTV.Items.AddChild(TheGroupNode, TEERDatatype(theModel.Datatypes[j]).TypeName);
+          TheTypeNode:=AllDataTypesTV.Items.AddChild(TheGroupNode, DatatypeCaption(theDatatype));
           TheTypeNode.ImageIndex:=TheGroupNode.ImageIndex;
           TheTypeNode.SelectedIndex:=TheGroupNode.SelectedIndex;
-          TheTypeNode.Data:=theModel.Datatypes[j];
+          TheTypeNode.Data:=theDatatype;
         end;
       end;
     end;
@@ -232,74 +251,6 @@ begin
   finally
     ExpandedNodes.Free;
   end;
-end;
-
-procedure TPaletteDataTypesForm.AllDataTypesTVCustomDrawItem(
-  Sender: TCustomTreeView; Node: TTreeNode; State: TCustomDrawState;
-  var DefaultDraw: Boolean);
-var theSize: TSize;
-  theNode: TTreeNode;
-  s: string;
-  i: integer;
-  Canvas: TCanvas;
-  Rect: TRect;
-  Item: TTreeNode;
-begin
-  Canvas := AllDataTypesTV.Canvas;
-  Item := Node;
-  Rect := Node.DisplayRect(True);
-  {with TTreeNode(Item) do begin
-    Offset := (Rect.Right - Rect.Left - Canvas.TextWidth(Text)) div 2;
-    Canvas.Ellipse(Rect);
-    Canvas.TextOut(Offset, 0, Text);
-  end;}
-
-  with Canvas do
-  begin
-    Pen.Color:=clWhite;
-    MoveTo(0, Rect.Top);
-    LineTo(Rect.Right, Rect.Top);
-    Pen.Color:=clBtnShadow;
-    MoveTo(0, Rect.Bottom-1);
-    LineTo(AllDataTypesTV.Width+30, Rect.Bottom-1);
-
-    theNode:=TTreeNode(Item);
-
-
-    if(Assigned(theNode.Data))then
-    begin
-      if(TEERDatatype(theNode.Data).ParamCount>0)then
-      begin
-        theSize:=TextExtent(TEERDatatype(theNode.Data).TypeName);
-
-        s:='(';
-
-        for i:=0 to TEERDatatype(theNode.Data).ParamCount-1 do
-        begin
-          s:=s+LeftStr(TEERDatatype(theNode.Data).Param[i], 3);
-
-          if(i<>TEERDatatype(theNode.Data).ParamCount-1)then
-            s:=s+', ';
-        end;
-
-        s:=s+')';
-
-        if(Not(cdsSelected in State))then
-        begin
-          if(TEERDatatype(theNode.Data).ParamRequired)then
-            Font.Color:=clBlack
-          else
-            Font.Color:=clGray;
-        end
-        else
-          Font.Color:=clWhite;
-
-        TextOut(theSize.cx+22, 2, s);
-      end;
-    end;
-  end;
-
-  DefaultDraw := True; //item already complete
 end;
 
 procedure TPaletteDataTypesForm.CommonDataTypesListViewCustomDrawItem(

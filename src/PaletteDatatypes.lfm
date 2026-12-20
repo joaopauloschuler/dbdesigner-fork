@@ -123,7 +123,6 @@ object PaletteDataTypesForm: TPaletteDataTypesForm
           ReadOnly = True
           ScrollBars = ssAutoBoth
           TabOrder = 0
-          OnCustomDrawItem = AllDataTypesTVCustomDrawItem
           OnDblClick = CommonDataTypesListViewDblClick
           OnMouseDown = AllDataTypesTVMouseDown
           OnMouseEnter = AllDataTypesTVMouseEnter
