@@ -36,7 +36,6 @@ object PaletteDataTypesForm: TPaletteDataTypesForm
       ActivePage = AllDataTypesSheet
       Align = alClient
       TabOrder = 0
-      OnResize = PageControlResize
       object CommonDatatypesSheet: TTabSheet
         Caption = 'Common'
         ImageIndex = 1
@@ -82,10 +81,11 @@ object PaletteDataTypesForm: TPaletteDataTypesForm
           Pen.Color = clWhite
         end
         object AllDataTypesTV: TTreeView
-          Left = 0
-          Top = 2
-          Width = 211
-          Height = 227
+          Left = 1
+          Top = 0
+          Width = 212
+          Height = 179
+          Align = alClient
           BorderStyle = bsSingle
           Color = clBtnFace
           Images = DatatypesImgList

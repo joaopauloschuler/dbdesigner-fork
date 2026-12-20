@@ -39,3 +39,17 @@ Confirm and save. Common should still include `28` and contain no `36`.
    below the last row. No editor should open. Double-click a datatype and
    check that its editor opens. Close it, right-click a different datatype
    and choose **Edit Datatype**. The editor should show the second datatype.
+
+## All types tree bounds
+
+Repeat with `ApplicationFontSize` set to 8 and 12 on GTK2.
+
+1. Open a fresh copy of `order.xml` and switch to **Datatypes → All types**.
+   All five collapsed groups should be visible, from **Numeric Types** to
+   **User defined Types**. Expand the first group with its arrow and select
+   **TINYINT**. The parent row should stay below the tabs.
+2. Expand **User defined Types** and drag the splitter up to shorten the
+   palette. With the tree focused, **End** should reveal the entire **GUID**
+   row and **Home** should return to **Numeric Types**. Enlarge the palette
+   and switch to **Common** and back. The first row should still be in view
+   and the top-right arrow should open the options menu.

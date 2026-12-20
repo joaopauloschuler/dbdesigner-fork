@@ -103,7 +103,6 @@ type
     procedure ReinitialMIClick(Sender: TObject);
     procedure ReplaceDatatypeMIClick(Sender: TObject);
     procedure FormDeactivate(Sender: TObject);
-    procedure PageControlResize(Sender: TObject);
     procedure CommonDataTypesListViewMouseEnter(Sender: TObject);
     procedure AllDataTypesTVMouseEnter(Sender: TObject);
     procedure AllDataTypesTVMouseDown(Sender: TObject;
@@ -131,26 +130,17 @@ uses EditorDatatype, Main, MainDM, PaletteDataTypesReplace;
 {$R *.lfm}
 
 procedure TPaletteDataTypesForm.FormCreate(Sender: TObject);
-var theSize: TSize;
 begin
   DMMain.InitForm(self);
 
   PageControl.ShowTabs := False; // was tsNoTabs
   CommonDatatypesPBoxClick(self);
-
-  theSize:=Canvas.TextExtent('All Types');
-
-  AllDataTypesTV.Top:=(theSize.cy+6)*-1;
-  AllDataTypesTV.Height:=Height+19;
 end;
 
 procedure TPaletteDataTypesForm.FormResize(Sender: TObject);
 begin
   OptionsImg.Left:=Width-OptionsImg.Width-1;
   OptionsImg.BringToFront;
-
-  AllDataTypesTV.Height:=AllDataTypesSheet.Height+19;
-  AllDataTypesTV.Width:=Width-10;
 end;
 
 procedure TPaletteDataTypesForm.DisplayDataTypes(theModel: TEERModel);
@@ -682,11 +672,6 @@ begin
   if(Visible)then
     if(Not(DMMain.IsFormStayingOnTop(self)))then
       sendCLXEvent(Application.MainForm.Handle, QCustomEvent_create(QEventType_RestoreStayOnTopForms, self));
-end;
-
-procedure TPaletteDataTypesForm.PageControlResize(Sender: TObject);
-begin
-  AllDataTypesTV.Height:=AllDataTypesSheet.Height+19;
 end;
 
 procedure TPaletteDataTypesForm.CommonDataTypesListViewMouseEnter(
