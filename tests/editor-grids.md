@@ -4,7 +4,8 @@
 
 Build with `lazbuild DBDesignerFork.lpi`. Open `bin/Examples/order.xml` in
 Design mode and double-click `productgroup`. Discard the test changes when
-closing the editor.
+closing the editor. Start each numbered check with a fresh editor unless
+the step says otherwise.
 
 1. Drag the right edge of **Column Name** wider, then narrower. Repeat on
    **DataType**, releasing over the second row's **AI** cell. Only the width
@@ -24,16 +25,19 @@ closing the editor.
    first name and Shift-click the second to select both. Double-click the
    blank name cell and enter a new name. Press Enter and check that one
    column was added and a new blank row remains.
-5. Drag `groupname` by its name onto the first name to move it. Drag it to
-   the **PRIMARY** index's column list and verify it appears once. Reorder
-   the two entries within the list. Drag a datatype from the palette onto a
-   populated row and check that its type changes.
+5. On the **Indices** page, select **PRIMARY**. Drag `groupname` by its
+   name onto the first name to move it. Drag it twice to the index's column
+   list and verify it appears once. Reorder the two entries within the list.
+   Right-click `groupname` in the grid, choose **Set Datatype** and select
+   **TINYINT**. Check that the type changes and the old length disappears.
+   The modal Table Editor blocks dragging from the palette on GTK2.
 6. Drag a name onto **AI** in its own row. The flags and order should stay
    unchanged. Hold Ctrl+Shift and drag one name onto another row's **AI**
    cell. Only the destination datatype and its parameters should change.
 7. Open the linked `News` table. Resize a heading, drag one name onto
-   another and try a palette drop. Widths should remain adjustable and the
-   read-only table's order, datatypes and flags should stay unchanged.
+   another and right-click a populated row. **Set Datatype** should be
+   disabled. Widths should remain adjustable and the read-only table's
+   order, datatypes and flags should stay unchanged.
 8. Reopen `productgroup`. Widen the window and check that **Column Name**
    and **Comments** grow. Return to the minimum window width, narrow
    **Comments**, then widen **Column Name** until **Comments** is offscreen.
