@@ -72,6 +72,14 @@ the step says otherwise.
     choose **Move Row down**. Check that `groupname` is selected in row 2
     and cannot move farther down. Both commands should be disabled on
     every row of the linked `News` table.
+15. Select `idproductgroup`, click **NN** on `groupname`, then press Enter
+    and rename it. Only the second row should change. Repeat starting in
+    the first row's **DataType**, **Default Value** or **Comments**, clicking
+    **AI**, the datatype icon or **BINARY** in row 2. Enter should always
+    edit the second name. If the first cell still had an edit in progress,
+    its text should stay in row 1. Reopen `productgroup`, select both names
+    with Shift, then click **NN** on row 2. Only `groupname` should remain
+    selected. Right-click it and verify that **Move Row up** works.
 
 ## Relation Editor
 

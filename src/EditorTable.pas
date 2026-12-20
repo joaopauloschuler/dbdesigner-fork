@@ -240,6 +240,7 @@ type
 
     ColumnGridColumnCaptions: TStringList;
 
+    procedure SelectColumnName(ARow: Integer);
     function EditableColumnRow(ARow: Integer): Boolean;
     function CanMoveColumnRow(Delta: Integer): Boolean;
     function GetColumnDrop(Source: TObject; X, Y: Integer; out ARow: Integer;
@@ -266,6 +267,9 @@ var
 implementation
 
 uses MainDM, EERDM, GUIDM, EditorTableField;
+
+const
+  SelectableGridColumns = [1, 3, 7, 8];
 
 type
   //Gives access to the protected SelectActive of the column grid
@@ -925,10 +929,17 @@ end;
 procedure TEditorTableForm.ColumnGridSelectCell(Sender: TObject; ACol,
   ARow: Integer; var CanSelect: Boolean);
 begin
-  if(ARow=0)or(ACol=0)or(ACol=2)or(ACol=4)or(ACol=5)or(ACol=6)then
-    CanSelect:=False
-  else
-    CanSelect:=True;
+  CanSelect:=(ARow>0) and (ACol in SelectableGridColumns);
+end;
+
+procedure TEditorTableForm.SelectColumnName(ARow: Integer);
+begin
+  //Selection alone leaves the keyboard cursor behind. SetColRow also
+  //collapses a range without scrolling the clicked flag out from under
+  //the mouse before MouseUp tests it.
+  TColumnGridAccess(ColumnGrid).SelectActive:=False;
+  TColumnGridAccess(ColumnGrid).SetColRow(1, ARow, False);
+  ColumnGrid.Invalidate;
 end;
 
 function TEditorTableForm.EditableColumnRow(ARow: Integer): Boolean;
@@ -1354,7 +1365,6 @@ end;
 procedure TEditorTableForm.ColPopupMenuPopup(Sender: TObject);
 var ACol, ARow: Longint;
   thePos: TPoint;
-  theRect: TGridRect;
 begin
   //A right click on a row outside the selection selects that row, so the
   //popup items (Set Datatype, Delete, ...) act on the clicked row
@@ -1362,18 +1372,7 @@ begin
   ColumnGrid.MouseToCell(thePos.X, thePos.Y, ACol, ARow);
   if(ARow>0)and(ARow<=EERTable.Columns.Count)and
     ((ARow<ColumnGrid.Selection.Top)or(ARow>ColumnGrid.Selection.Bottom))then
-  begin
-    theRect.Left := 1;
-    theRect.Top := ARow;
-    theRect.Right := 1;
-    theRect.Bottom := ARow;
-
-    //Row first (a keyboard range leaves SelectActive on, so Row:= may
-    //extend the range), then the single-row Selection wins
-    TColumnGridAccess(ColumnGrid).SelectActive:=False;
-    ColumnGrid.Row:=ARow;
-    ColumnGrid.Selection:=theRect;
-  end;
+    SelectColumnName(ARow);
 
   SetDatatypeMI.Enabled:=EditableColumnRow(ColumnGrid.Row) and (SetDatatypeMI.Count>0);
   MoveRowupMI.Enabled:=CanMoveColumnRow(-1);
@@ -1425,8 +1424,6 @@ end;
 procedure TEditorTableForm.ColumnGridMouseDown(Sender: TObject;
   Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
 var ACol, ARow: Longint;
-  theRect: TGridRect;
-  tmpCol: integer;
 begin
   ColumnGrid.MouseToCell(X, Y, ACol, ARow);
 
@@ -1457,16 +1454,10 @@ begin
     begin
       if(Not(ssShift in Shift))then
       begin
-        tmpCol:=ACol;
-        if(tmpCol=0)or(tmpCol=2)or(tmpCol=4)or(tmpCol=5)or(tmpCol=6)then
-          tmpCol:=1;
-
-        theRect.Left := tmpCol;
-        theRect.Top := ARow;
-        theRect.Right := tmpCol;
-        theRect.Bottom := ARow;
-
-        ColumnGrid.Selection:=theRect;
+        if ACol in SelectableGridColumns then
+          ColumnGrid.Selection:=Rect(ACol, ARow, ACol, ARow)
+        else
+          SelectColumnName(ARow);
       end;
 
       //The append row can be selected and edited, but has no model column.
@@ -1546,7 +1537,6 @@ var ACol, ARow: Longint;
   theRect: TRect;
   theSize: TSize;
   theDatatype: TEERDatatype;
-  selRect: TGridRect;
   SetAutoInc: Boolean;
 begin
   if(Not(goRangeSelect in ColumnGrid.Options))then
@@ -1564,26 +1554,9 @@ begin
 
   if PtInRect(ColumnGrid.ClientRect, Point(X, Y)) and EditableColumnRow(ARow) then
   begin
-    //Only select Colnames (except when cursor is over DefVal)
-    if(ACol<>3)and(ACol<>7)and(ACol<>8)then
-    begin
-      selRect.Left := 1;
-      selRect.Right := 1;
-
-      //When Shift is not pressed, select only on row
-      if(not(ssShift in Shift))then
-      begin
-        selRect.Top := ARow;
-        selRect.Bottom := ARow;
-      end
-      else
-      begin
-        selRect.Top := ColumnGrid.Selection.Top;
-        selRect.Bottom := ColumnGrid.Selection.Bottom;
-      end;
-
-      ColumnGrid.Selection:=selRect;
-    end;
+    //Keep the grid's Shift range on the name column.
+    if (ACol=1) and (ssShift in Shift) then
+      ColumnGrid.Selection:=Rect(1, ColumnGrid.Selection.Top, 1, ColumnGrid.Selection.Bottom);
 
     //Primary Key
     if(ACol=0)then
