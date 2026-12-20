@@ -160,6 +160,7 @@ type
     procedure ColumnGridSelectCell(Sender: TObject; ACol, ARow: Integer;
       var CanSelect: Boolean);
     procedure ColumnGridDragDrop(Sender, Source: TObject; X, Y: Integer);
+    procedure ColumnGridHeaderSized(Sender: TObject; IsColumn: Boolean; Index: Integer);
     procedure ColumnGridKeyDown(Sender: TObject; var Key: Word;
       Shift: TShiftState);
     procedure ColumnGridMouseDown(Sender: TObject; Button: TMouseButton;
@@ -230,12 +231,23 @@ type
     DiscardChanges: Boolean;
 
     DragStartRow: integer;
+    IndexDragStartRow: integer;
     LastClickedCol: integer;
-    //DragShiftState: TShiftState;
+    CustomColumnWidths: Boolean;
+    FDoCellEdit: Boolean;
 
     UndoXML: string;
 
     ColumnGridColumnCaptions: TStringList;
+
+    procedure SelectColumnName(ARow: Integer);
+    function EditableColumnRow(ARow: Integer): Boolean;
+    function CanMoveColumnRow(Delta: Integer): Boolean;
+    function GetColumnDrop(Source: TObject; X, Y: Integer; out ARow: Integer;
+      out Datatype: TEERDatatype): Boolean;
+    function CanDropOnIndex(Source: TObject): Boolean;
+    procedure SetDoCellEdit(Value: Boolean);
+    procedure ColumnGridViewChanged(Sender: TObject);
   public
     { Public declarations }
     EERModel: TEERModel;
@@ -244,7 +256,9 @@ type
     EditorTableFieldEdit: TEdit;
     EditorTableFieldDatatypeInplaceEditor: TEditorTableFieldDatatypeInplaceEditor;
 
-    DoCellEdit: Boolean;
+    property DoCellEdit: Boolean read FDoCellEdit write SetDoCellEdit;
+    procedure PositionCellEditor(Editor: TControl; ACol, ARow: Integer;
+      Reveal: Boolean = True);
   end;
 
 var
@@ -253,6 +267,9 @@ var
 implementation
 
 uses MainDM, EERDM, GUIDM, EditorTableField;
+
+const
+  SelectableGridColumns = [1, 3, 7, 8];
 
 type
   //Gives access to the protected SelectActive of the column grid
@@ -287,6 +304,11 @@ begin
   ColumnGrid.Canvas.Font.Size:=Font.Size;
 
   ColumnGrid.ColCount:=9;
+  //Otherwise MouseToCell maps whitespace to the last row or column.
+  ColumnGrid.AllowOutboundEvents:=False;
+  ColumnGrid.OnTopLeftChanged:=ColumnGridViewChanged;
+  ColumnGrid.OnChangeBounds:=ColumnGridViewChanged;
+  IndexDragStartRow:=-1;
   //Column Icon
   ColumnGrid.ColWidths[0]:=20;
   //Column Name
@@ -907,94 +929,100 @@ end;
 procedure TEditorTableForm.ColumnGridSelectCell(Sender: TObject; ACol,
   ARow: Integer; var CanSelect: Boolean);
 begin
-  if(ARow=0)or(ACol=0)or(ACol=2)or(ACol=4)or(ACol=5)or(ACol=6)then
-    CanSelect:=False
-  else
-    CanSelect:=True;
+  CanSelect:=(ARow>0) and (ACol in SelectableGridColumns);
+end;
+
+procedure TEditorTableForm.SelectColumnName(ARow: Integer);
+begin
+  //Selection alone leaves the keyboard cursor behind. SetColRow also
+  //collapses a range without scrolling the clicked flag out from under
+  //the mouse before MouseUp tests it.
+  TColumnGridAccess(ColumnGrid).SelectActive:=False;
+  TColumnGridAccess(ColumnGrid).SetColRow(1, ARow, False);
+  ColumnGrid.Invalidate;
+end;
+
+function TEditorTableForm.EditableColumnRow(ARow: Integer): Boolean;
+begin
+  Result:=(not TableReadOnly)and(ARow>0)and(ARow<=EERTable.Columns.Count);
+end;
+
+function TEditorTableForm.CanMoveColumnRow(Delta: Integer): Boolean;
+begin
+  Result:=EditableColumnRow(ColumnGrid.Row) and
+    EditableColumnRow(ColumnGrid.Row+Delta);
+end;
+
+//Use the same checks for the drag cursor and for the actual drop.
+function TEditorTableForm.GetColumnDrop(Source: TObject; X, Y: Integer;
+  out ARow: Integer; out Datatype: TEERDatatype): Boolean;
+var ACol: Longint;
+begin
+  Result:=False;
+  Datatype:=nil;
+  ColumnGrid.MouseToCell(X, Y, ACol, ARow);
+  if not PtInRect(ColumnGrid.ClientRect, Point(X, Y)) or
+    not EditableColumnRow(ARow) then
+    Exit;
+
+  if Source=ColumnGrid then
+    Exit(EditableColumnRow(DragStartRow));
+
+  if (Source is TListView)and(TListView(Source).Name='CommonDataTypesListView')and
+    (TListView(Source).Selected<>nil) then
+    Datatype:=TEERDatatype(TListView(Source).Selected.Data)
+  else if (Source is TTreeView)and(TTreeView(Source).Name='AllDataTypesTV')and
+    (TTreeView(Source).Selected<>nil) then
+    Datatype:=TEERDatatype(TTreeView(Source).Selected.Data);
+
+  Result:=Assigned(Datatype);
 end;
 
 procedure TEditorTableForm.ColumnGridDragOver(Sender, Source: TObject; X,
   Y: Integer; State: TDragState; var Accept: Boolean);
+var ARow: Integer;
+  Datatype: TEERDatatype;
 begin
-  Accept:=False;
-  if(Source<>nil)then
-  begin
-    if(Source.Classname='TListView')then
-    begin
-      if(TListView(Source).Name='CommonDataTypesListView')then
-        Accept:=True;
-    end;
-
-    if(Source.Classname='TTreeView')then
-    begin
-      if(TTreeView(Source).Name='AllDataTypesTV')then
-        Accept:=True;
-    end;
-
-    if(Source=Sender)then
-      Accept:=True;
-  end;
+  Accept:=GetColumnDrop(Source, X, Y, ARow, Datatype);
 end;
 
 procedure TEditorTableForm.ColumnGridDragDrop(Sender, Source: TObject; X,
   Y: Integer);
-var ACol, ARow: Longint;
-  i, j: integer;
-  DropedDataType: TEERDatatype;
+var ARow: Integer;
+  Datatype: TEERDatatype;
   theCol: TEERColumn;
 begin
-  DropedDataType:=nil;
+  if not GetColumnDrop(Source, X, Y, ARow, Datatype) then
+    Exit;
 
-  ColumnGrid.MouseToCell(X, Y, ACol, ARow);
-
-  if(ARow>0)and(ARow<=EERTable.Columns.Count)then
+  if Assigned(Datatype) then
+    ApplyDatatype(Datatype, ARow)
+  else if ARow<>DragStartRow then
   begin
-    if(Source.Classname='TListView')then
+    if (ssShift in GetKeyShiftState)and(ssCtrl in GetKeyShiftState) then
     begin
-      if(TListView(Source).Name='CommonDataTypesListView')then
-      begin
-        if(TListView(Source).Selected<>nil)then
-          if(TListView(Source).Selected.Data<>nil)then
-            DropedDataType:=TEERDatatype(TListView(Source).Selected.Data);
-      end
+      //When Ctrl+Shift is pressed assign the same datatype.
+      theCol:=TEERColumn(EERTable.Columns[ARow-1]);
+      theCol.idDatatype:=TEERColumn(EERTable.Columns[DragStartRow-1]).idDatatype;
+      theCol.DatatypeParams:=TEERColumn(EERTable.Columns[DragStartRow-1]).DatatypeParams;
+    end
+    else
+    begin
+      EERTable.Columns.Move(DragStartRow-1, ARow-1);
+      //Row alone leaves a Shift selection intact if the destination
+      //already has focus (e.g. dragging a flag cell).
+      TColumnGridAccess(ColumnGrid).SelectActive:=False;
+      ColumnGrid.Row:=ARow;
+      ColumnGrid.Selection:=Rect(ColumnGrid.Col, ARow, ColumnGrid.Col, ARow);
     end;
 
-    if(Source.Classname='TTreeView')then
-    begin
-      if(TTreeView(Source).Name='AllDataTypesTV')then
-      begin
-        if(TTreeView(Source).Selected<>nil)then
-          if(TTreeView(Source).Selected.Data<>nil)then
-            DropedDataType:=TEERDatatype(TTreeView(Source).Selected.Data);
-      end;
-    end;
-
-    if(Assigned(DropedDataType))then
-      ApplyDatatype(DropedDataType, ARow)
-    else if(Source=Sender)then
-    begin
-      if(ARow<>DragStartRow)then
-      begin
-        //if(ssShift in DragShiftState)and(ssCtrl in DragShiftState)then
-        if(ssShift in GetKeyShiftState)and
-          (ssCtrl in GetKeyShiftState)then
-        begin
-          //when Ctrl+Shift is pressed assign same datatype
-          theCol:=TEERColumn(EERTable.Columns[ARow-1]);
-
-          theCol.idDatatype:=TEERColumn(EERTable.Columns[DragStartRow-1]).idDatatype;
-          theCol.DatatypeParams:=TEERColumn(EERTable.Columns[DragStartRow-1]).DatatypeParams;
-        end
-        else
-        begin
-          //Switch both columns in position
-          EERTable.Columns.Move(DragStartRow-1, ARow-1);
-        end;
-
-        ColumnGrid.Invalidate;
-      end;
-    end;
+    ColumnGrid.Invalidate;
   end;
+
+  //The LCL still sends MouseUp after a drop, even on the same row.
+  //Consume the press so the release cannot toggle a flag or option.
+  if Source=ColumnGrid then
+    DragStartRow:=0;
 end;
 
 procedure TEditorTableForm.TableNameEdKeyDown(Sender: TObject;
@@ -1010,55 +1038,40 @@ end;
 procedure TEditorTableForm.ColumnGridKeyDown(Sender: TObject;
   var Key: Word; Shift: TShiftState);
 begin
-  if(Key=VK_TAB)or(Key=VK_RIGHT)then
+  //The in-place editors forward Tab and Shift+Tab as Tab and Left directly
+  //to this handler. Move here and consume the key for native grid events too.
+  if Key in [VK_TAB, VK_LEFT, VK_RIGHT] then
   begin
-    if(ColumnGrid.Col=8)and(Key=VK_RIGHT)then
-    begin
-      ColumnGrid.Col:=1;
-      Key:=0;
-    end
-    else if(ColumnGrid.Col=8)and(Key=VK_TAB)then
-    begin
-      ColumnGrid.Col:=1;
-      //Go down one row
-      if(ColumnGrid.Row<ColumnGrid.RowCount-1)then
-        ColumnGrid.Row:=ColumnGrid.Row+1;
+    //Do not extend a prior Shift+Down selection into the append row.
+    if (Key=VK_TAB)or not (ssShift in Shift) then
+      TColumnGridAccess(ColumnGrid).SelectActive:=False;
 
-      //When in last row, cursor one down and edit, to create new
-      if(ColumnGrid.Row=ColumnGrid.RowCount-1)then
-        Key:=VK_RETURN;
-    end
-    else if(ColumnGrid.Col=3)then
-    begin
-      ColumnGrid.Col:=7;
-      Key:=0;
-    end
-    else if(ColumnGrid.Col=1)then
-    begin
-      ColumnGrid.Col:=3;
-      //Consume the key: otherwise the grid's own Tab/Right handling moves on
-      //again (past the unselectable columns 4-6 to Default Value)
-      Key:=0;
-    end;
-  end;
-
-  if(Key=VK_LEFT)then
-  begin
-    if(ColumnGrid.Col=3)then
-    begin
-      ColumnGrid.Col:=1;
-      Key:=0;
-    end
-    else if(ColumnGrid.Col=7)then
-    begin
-      ColumnGrid.Col:=3;
-      Key:=0;
-    end
-    else if(ColumnGrid.Col=1)then
-    begin
-      ColumnGrid.Col:=8;
-      Key:=0;
-    end;
+    if (Key=VK_LEFT)or((Key=VK_TAB)and(ssShift in Shift)) then
+      case ColumnGrid.Col of
+        1: ColumnGrid.Col:=8;
+        3: ColumnGrid.Col:=1;
+        7: ColumnGrid.Col:=3;
+        8: ColumnGrid.Col:=7;
+      end
+    else
+      case ColumnGrid.Col of
+        1: ColumnGrid.Col:=3;
+        3: ColumnGrid.Col:=7;
+        7: ColumnGrid.Col:=8;
+        8:
+          begin
+            ColumnGrid.Col:=1;
+            //Only forward Tab advances to the next row.
+            if Key=VK_TAB then
+            begin
+              if ColumnGrid.Row<ColumnGrid.RowCount-1 then
+                ColumnGrid.Row:=ColumnGrid.Row+1;
+              if ColumnGrid.Row=ColumnGrid.RowCount-1 then
+                EditCellStr;
+            end;
+          end;
+      end;
+    Key:=0;
   end;
 
   //Use StringEditor
@@ -1151,6 +1164,64 @@ begin
   EditCellStr('');
 end;
 
+procedure TEditorTableForm.SetDoCellEdit(Value: Boolean);
+begin
+  FDoCellEdit:=Value;
+  if Value then
+  begin
+    //Keep the current range but stop extending it. After Shift+Down, Tab
+    //or Down in an editor could otherwise select through the append row.
+    TColumnGridAccess(ColumnGrid).SelectActive:=False;
+    //The default wheel action moves the grid cursor underneath the editor.
+    ColumnGrid.MouseWheelOption:=mwGrid;
+  end
+  else
+    ColumnGrid.MouseWheelOption:=mwCursor;
+end;
+
+procedure TEditorTableForm.PositionCellEditor(Editor: TControl; ACol, ARow: Integer;
+  Reveal: Boolean);
+var Cell, View: TRect;
+  P: TPoint;
+begin
+  Cell:=ColumnGrid.CellRect(ACol, ARow);
+  View:=ColumnGrid.ClientRect;
+  View.Top:=ColumnGrid.CellRect(0, 0).Bottom;
+  if Reveal then
+  begin
+    //An edit can start with the target outside the current viewport.
+    if (Cell.Left<View.Left)or(Cell.Right>View.Right) then
+      ColumnGrid.LeftCol:=ACol;
+    if (Cell.Top<View.Top)or(Cell.Bottom>View.Bottom) then
+      ColumnGrid.TopRow:=ARow;
+    Cell:=ColumnGrid.CellRect(ACol, ARow);
+  end;
+  if Editor=EditorTableFieldEdit then
+    InflateRect(Cell, -1, -1);
+  //Clip to the data area. Hiding an editor on scroll would fire OnExit,
+  //and GTK gives even a zero-sized control a pixel over the header.
+  if not IntersectRect(Cell, Cell, View) then
+  begin
+    Editor.Left:=-Editor.Width;
+    Exit;
+  end;
+  P:=ColumnGrid.ClientToParent(Cell.TopLeft, Editor.Parent);
+  Editor.SetBounds(P.X, P.Y, Cell.Width, Cell.Height);
+end;
+
+procedure TEditorTableForm.ColumnGridViewChanged(Sender: TObject);
+var Edit: TEditorTableFieldEdit;
+begin
+  if not DoCellEdit then
+    Exit;
+  Edit:=TEditorTableFieldEdit(EditorTableFieldEdit);
+  if Edit.Visible then
+    PositionCellEditor(Edit, Edit.Col, Edit.Row+1, False)
+  else if EditorTableFieldDatatypeInplaceEditor.Visible then
+    PositionCellEditor(EditorTableFieldDatatypeInplaceEditor, 3,
+      EERTable.Columns.IndexOf(EditorTableFieldDatatypeInplaceEditor.TableColumn)+1, False);
+end;
+
 procedure TEditorTableForm.EditDatatype;
 begin
   if(TableReadOnly)then
@@ -1165,13 +1236,12 @@ begin
 
       DoCellEdit:=False;
 
+      //After naming a new column the grid cursor is still on Column Name.
+      PositionCellEditor(EditorTableFieldDatatypeInplaceEditor, 3, ColumnGrid.Row);
       EditorTableFieldDatatypeInplaceEditor.SetData(EERModel, self,
         TEERColumn(EERTable.Columns[ColumnGrid.Row-1]),
         EERModel.GetDataType(TEERColumn(EERTable.Columns[ColumnGrid.Row-1]).idDatatype),
-        TEERColumn(EERTable.Columns[ColumnGrid.Row-1]).DatatypeParams,
-        MidLeftPnl.Width+ColumnGrid.ColWidths[0]+ColumnGrid.ColWidths[1]+ColumnGrid.ColWidths[2]+1,
-        MidPnl.Top+19*(ColumnGrid.Row-ColumnGrid.TopRow+1)+2);
-
+        TEERColumn(EERTable.Columns[ColumnGrid.Row-1]).DatatypeParams);
 
       DoCellEdit:=True;
     end;
@@ -1285,7 +1355,6 @@ end;
 procedure TEditorTableForm.ColPopupMenuPopup(Sender: TObject);
 var ACol, ARow: Longint;
   thePos: TPoint;
-  theRect: TGridRect;
 begin
   //A right click on a row outside the selection selects that row, so the
   //popup items (Set Datatype, Delete, ...) act on the clicked row
@@ -1293,22 +1362,11 @@ begin
   ColumnGrid.MouseToCell(thePos.X, thePos.Y, ACol, ARow);
   if(ARow>0)and(ARow<=EERTable.Columns.Count)and
     ((ARow<ColumnGrid.Selection.Top)or(ARow>ColumnGrid.Selection.Bottom))then
-  begin
-    theRect.Left := 1;
-    theRect.Top := ARow;
-    theRect.Right := 1;
-    theRect.Bottom := ARow;
+    SelectColumnName(ARow);
 
-    //Row first (a keyboard range leaves SelectActive on, so Row:= may
-    //extend the range), then the single-row Selection wins
-    TColumnGridAccess(ColumnGrid).SelectActive:=False;
-    ColumnGrid.Row:=ARow;
-    ColumnGrid.Selection:=theRect;
-  end;
-
-  SetDatatypeMI.Enabled:=(Not(TableReadOnly))and
-    (ColumnGrid.Row>0)and(ColumnGrid.Row<=EERTable.Columns.Count)and
-    (SetDatatypeMI.Count>0);
+  SetDatatypeMI.Enabled:=EditableColumnRow(ColumnGrid.Row) and (SetDatatypeMI.Count>0);
+  MoveRowupMI.Enabled:=CanMoveColumnRow(-1);
+  MoveRowdownMI.Enabled:=CanMoveColumnRow(1);
 end;
 
 procedure TEditorTableForm.SetDatatypeMIClick(Sender: TObject);
@@ -1356,19 +1414,24 @@ end;
 procedure TEditorTableForm.ColumnGridMouseDown(Sender: TObject;
   Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
 var ACol, ARow: Longint;
-  theRect: TGridRect;
-  tmpCol: integer;
 begin
   ColumnGrid.MouseToCell(X, Y, ACol, ARow);
 
   if(DoCellEdit=False)and(Button=mbLeft)then
     TEditorTableFieldEdit(EditorTableFieldEdit).ApplyChanges;
 
-  {if(ACol=3)then
+  //Leave header sizing to the grid. A release over a data cell still
+  //needs to know whether the press was on an editable row.
+  if (Button=mbLeft)and((ARow<1)or(ACol<0)) then
   begin
-    EditDatatype;
+    DragStartRow:=0;
+    LastClickedCol:=-1;
+    //GTK can deliver a press without a preceding mouse move. Refresh the
+    //native divider hit test before TCustomGrid.MouseDown chooses its mode.
+    if ARow=0 then
+      TColumnGridAccess(ColumnGrid).MouseMove(Shift, X, Y);
     Exit;
-  end;}
+  end;
 
   //Activate Windows like edit of cell
   if(Button=mbLeft)then
@@ -1381,21 +1444,19 @@ begin
     begin
       if(Not(ssShift in Shift))then
       begin
-        tmpCol:=ACol;
-        if(tmpCol=0)or(tmpCol=2)or(tmpCol=4)or(tmpCol=5)or(tmpCol=6)then
-          tmpCol:=1;
-
-        theRect.Left := tmpCol;
-        theRect.Top := ARow;
-        theRect.Right := tmpCol;
-        theRect.Bottom := ARow;
-
-        ColumnGrid.Selection:=theRect;
+        if ACol in SelectableGridColumns then
+          ColumnGrid.Selection:=Rect(ACol, ARow, ACol, ARow)
+        else
+          SelectColumnName(ARow);
       end;
 
-      DragStartRow:=ARow;
+      //The append row can be selected and edited, but has no model column.
       LastClickedCol:=ACol;
-      //DragShiftState:=Shift;
+      DragStartRow:=0;
+      if not EditableColumnRow(ARow) then
+        Exit;
+
+      DragStartRow:=ARow;
       ColumnGrid.BeginDrag(False, 5);
 
       //Drop goRangeSelect so a mouse drag moves rows instead of selecting a
@@ -1466,7 +1527,6 @@ var ACol, ARow: Longint;
   theRect: TRect;
   theSize: TSize;
   theDatatype: TEERDatatype;
-  selRect: TGridRect;
   SetAutoInc: Boolean;
 begin
   if(Not(goRangeSelect in ColumnGrid.Options))then
@@ -1478,29 +1538,15 @@ begin
 
   ColumnGrid.MouseToCell(X, Y, ACol, ARow);
 
-  if(ARow>0)and(ARow<=EERTable.Columns.Count)and(Button=mbLeft)and
-    (Not(TableReadOnly))then
+  if (Button<>mbLeft)or(DragStartRow=0) then
+    Exit;
+  DragStartRow:=0;
+
+  if PtInRect(ColumnGrid.ClientRect, Point(X, Y)) and EditableColumnRow(ARow) then
   begin
-    //Only select Colnames (except when cursor is over DefVal)
-    if(ACol<>3)and(ACol<>7)and(ACol<>8)then
-    begin
-      selRect.Left := 1;
-      selRect.Right := 1;
-
-      //When Shift is not pressed, select only on row
-      if(not(ssShift in Shift))then
-      begin
-        selRect.Top := ARow;
-        selRect.Bottom := ARow;
-      end
-      else
-      begin
-        selRect.Top := ColumnGrid.Selection.Top;
-        selRect.Bottom := ColumnGrid.Selection.Bottom;
-      end;
-
-      ColumnGrid.Selection:=selRect;
-    end;
+    //Keep the grid's Shift range on the name column.
+    if (ACol=1) and (ssShift in Shift) then
+      ColumnGrid.Selection:=Rect(1, ColumnGrid.Selection.Top, 1, ColumnGrid.Selection.Bottom);
 
     //Primary Key
     if(ACol=0)then
@@ -1728,75 +1774,60 @@ begin
 end;
 
 
+function TEditorTableForm.CanDropOnIndex(Source: TObject): Boolean;
+begin
+  Result:=(not TableReadOnly)and IndexColListBox.Enabled and
+    (IndexListBox.ItemIndex>=0)and(IndexListBox.ItemIndex<EERTable.Indices.Count)and
+    (((Source=ColumnGrid)and EditableColumnRow(DragStartRow))or
+     ((Source=IndexColListBox)and(IndexDragStartRow>=0)and
+      (IndexDragStartRow<IndexColListBox.Items.Count)));
+end;
+
 procedure TEditorTableForm.IndexColListBoxDragOver(Sender, Source: TObject;
   X, Y: Integer; State: TDragState; var Accept: Boolean);
 begin
-  Accept:=False;
-
-  if(Source<>nil)then
-  begin
-    if(Source.ClassNameIs('TDrawGrid'))then
-      if(TDrawGrid(Source).Name='ColumnGrid')then
-        Accept:=True;
-
-    if(Sender=Source)then
-      Accept:=True;
-  end;
+  Accept:=CanDropOnIndex(Source);
 end;
 
 procedure TEditorTableForm.IndexColListBoxDragDrop(Sender, Source: TObject;
   X, Y: Integer);
 var theIndex: TEERIndex;
+  theCol: TEERColumn;
   newPos: integer;
   s: string;
 begin
-  if(TableReadOnly)then
+  if not CanDropOnIndex(Source) then
     Exit;
 
-  if(Source.ClassNameIs('TDrawGrid'))then
-    if(TDrawGrid(Source).Name='ColumnGrid')and
-      (IndexListBox.ItemIndex>-1)and
-      (IndexListBox.ItemIndex<=EERTable.Indices.Count-1)then
+  theIndex:=TEERIndex(EERTable.Indices[IndexListBox.ItemIndex]);
+  if Source=ColumnGrid then
+  begin
+    theCol:=TEERColumn(EERTable.Columns[DragStartRow-1]);
+    DragStartRow:=0;
+    if theIndex.Columns.IndexOf(IntToStr(theCol.Obj_id))=-1 then
     begin
-      theIndex:=TEERIndex(EERTable.Indices[IndexListBox.ItemIndex]);
-
-      //Every Column only once in index
-      if(ColumnGrid.Row>=0)and
-        (ColumnGrid.Row-1<EERTable.Columns.Count)then
+      theIndex.Columns.Add(IntToStr(theCol.Obj_id));
+      if CompareText(theIndex.IndexName, 'PRIMARY')=0 then
       begin
-        if(theIndex.Columns.IndexOf(IntToStr(TEERColumn(EERTable.Columns[ColumnGrid.Row-1]).Obj_id))=-1)then
-        begin
-          theIndex.Columns.Add(IntToStr(TEERColumn(EERTable.Columns[ColumnGrid.Row-1]).Obj_id));
-
-          if(CompareText(theIndex.IndexName, 'PRIMARY')=0)then
-          begin
-            TEERColumn(EERTable.Columns[ColumnGrid.Row-1]).PrimaryKey:=True;
-
-            ColumnGrid.Invalidate;
-          end;
-
-          ShowIndex(theIndex.Obj_id);
-        end;
+        theCol.PrimaryKey:=True;
+        ColumnGrid.Invalidate;
       end;
+      ShowIndex(theIndex.Obj_id);
     end;
-  if(Source.ClassNameIs('TListBox'))then
-    if(TDrawGrid(Source).Name='IndexColListBox')then
+  end
+  else
+    with IndexColListBox do
     begin
-      with IndexColListBox do
+      newPos:=ItemAtPos(Point(X, Y), True);
+      if (newPos>-1)and(newPos<>IndexDragStartRow) then
       begin
-        newPos:=ItemAtPos(Point(X, Y), True);
+        s:=Items[IndexDragStartRow];
+        Items.Delete(IndexDragStartRow);
+        Items.Insert(newPos, s);
 
-        if(newPos>-1)and(newPos<>DragStartRow)then
-        begin
-          s:=Items[DragStartRow];
-
-          Items.Delete(DragStartRow);
-          Items.Insert(newPos, s);
-
-          s:=TEERIndex(EERTable.Indices[IndexListBox.ItemIndex]).Columns[DragStartRow];
-          TEERIndex(EERTable.Indices[IndexListBox.ItemIndex]).Columns.Delete(DragStartRow);
-          TEERIndex(EERTable.Indices[IndexListBox.ItemIndex]).Columns.Insert(newPos, s);
-        end;
+        s:=theIndex.Columns[IndexDragStartRow];
+        theIndex.Columns.Delete(IndexDragStartRow);
+        theIndex.Columns.Insert(newPos, s);
       end;
     end;
 end;
@@ -1877,8 +1908,8 @@ procedure TEditorTableForm.IndexColListBoxMouseDown(Sender: TObject;
 begin
   if(Button=mbLeft)then
   begin
-    DragStartRow:=IndexColListBox.ItemAtPos(Point(X, Y), True);
-    if(DragStartRow>-1)then
+    IndexDragStartRow:=IndexColListBox.ItemAtPos(Point(X, Y), True);
+    if (not TableReadOnly)and(IndexDragStartRow>-1) then
       IndexColListBox.BeginDrag(False, 5);
   end
   else if(Button=mbRight)then
@@ -1956,7 +1987,7 @@ end;
 
 procedure TEditorTableForm.ColumnGridDblClick(Sender: TObject);
 begin
-  if(ColumnGrid.Row=0)then
+  if (LastClickedCol<0)or(ColumnGrid.Row=0) then
     Exit;
 
   //Use StringEditor
@@ -2081,16 +2112,36 @@ begin
   PageControlTitleLbl.Caption:=PageControlTreeView.Selected.Text;
 end;
 
+procedure TEditorTableForm.ColumnGridHeaderSized(Sender: TObject; IsColumn: Boolean;
+  Index: Integer);
+var MinWidth: Integer;
+begin
+  if not IsColumn then
+    Exit;
+
+  //Keep room for a divider and a usable icon or text editor.
+  if Index in [0, 2, 4, 5] then
+    MinWidth:=20
+  else
+    MinWidth:=48;
+  if ColumnGrid.ColWidths[Index]<MinWidth then
+    ColumnGrid.ColWidths[Index]:=MinWidth;
+  CustomColumnWidths:=True;
+  ColumnGridViewChanged(Sender);
+end;
+
 procedure TEditorTableForm.FormResize(Sender: TObject);
 begin
   //TableNameEd
   TableNameEd.Width:=Width-(702-164);
 
-  //Column Name
-  ColumnGrid.ColWidths[1]:=(Width-702) div 4+104;
-  //Column Comments
-  ColumnGrid.ColWidths[8]:=(Width-702) div 4*3+100;
-
+  //After a manual resize, widening the form should reveal more columns.
+  if not CustomColumnWidths then
+  begin
+    ColumnGrid.ColWidths[1]:=(Width-702) div 4+104;
+    ColumnGrid.ColWidths[8]:=(Width-702) div 4*3+100;
+    ColumnGridViewChanged(Sender);
+  end;
 
   //PageControlTitle
   PageControlTitleShape.Width:=Width-(702-533);
@@ -2227,7 +2278,7 @@ end;
 
 procedure TEditorTableForm.MoveRowupMIClick(Sender: TObject);
 begin
-  if(ColumnGrid.Row>1)then
+  if CanMoveColumnRow(-1) then
   begin
     EERTable.Columns.Move(ColumnGrid.Row-1, ColumnGrid.Row-2);
     ColumnGrid.Row:=ColumnGrid.Row-1;
@@ -2238,7 +2289,7 @@ end;
 
 procedure TEditorTableForm.MoveRowdownMIClick(Sender: TObject);
 begin
-  if(ColumnGrid.Row<ColumnGrid.RowCount-2)then
+  if CanMoveColumnRow(1) then
   begin
     EERTable.Columns.Move(ColumnGrid.Row-1, ColumnGrid.Row);
     ColumnGrid.Row:=ColumnGrid.Row+1;

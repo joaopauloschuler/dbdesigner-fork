@@ -88,6 +88,7 @@ type
     procedure FormDeactivate(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
     procedure FormShow(Sender: TObject);
+    procedure FKGridHeaderSized(Sender: TObject; IsColumn: Boolean; Index: Integer);
     procedure SubmitBtnClick(Sender: TObject);
     procedure AbortBtnClick(Sender: TObject);
   private
@@ -106,9 +107,14 @@ var
 
 implementation
 
-uses MainDM, EERDM, GUIDM;
+uses Math, MainDM, EERDM, GUIDM;
 
 {$R *.lfm}
+
+const
+  MinFKColumnWidth = 48;
+  FKDestWidth = 100;
+  FKCommentWidth = 110;
 
 procedure TEditorRelationForm.FormCreate(Sender: TObject);
 begin
@@ -232,9 +238,7 @@ begin
   //Headers
   FKGrid.Cells[0, 0]:='Source Column';
   FKGrid.Cells[1, 0]:='Dest. Name';
-  FKGrid.ColWidths[1]:=100;
   FKGrid.Cells[2, 0]:='Comment';
-  FKGrid.ColWidths[2]:=110;
 
   //FKs
   for i:=0 to EERRel.FKFields.Count-1 do
@@ -252,19 +256,16 @@ begin
   FKGrid.FixedGridLineColor:=clSilver;
   FKGrid.BorderColor:=clSilver;
 
-  //Size the columns to their content (the fixed widths above were made for
-  //the Windows font and clip names like "idonlinecustomer" under the LCL);
-  //the Comment column takes whatever is left of the grid width
+  //The source stays fixed while scrolling. Leave room for both editable
+  //columns at their default widths. Even a long destination should
+  //leave part of the Comment header visible.
   FKGrid.AutoAdjustColumns;
-  if(FKGrid.ColWidths[0]<84)then
-    FKGrid.ColWidths[0]:=84;
-  if(FKGrid.ColWidths[1]<100)then
-    FKGrid.ColWidths[1]:=100;
-  w:=FKGrid.ClientWidth-FKGrid.ColWidths[0]-FKGrid.ColWidths[1]-
-    3*FKGrid.GridLineWidth;
-  if(w<110)then
-    w:=110;
-  FKGrid.ColWidths[2]:=w;
+  w:=FKGrid.ClientWidth-3*FKGrid.GridLineWidth;
+  FKGrid.ColWidths[0]:=EnsureRange(FKGrid.ColWidths[0], FKGrid.DefaultColWidth,
+    w-FKDestWidth-FKCommentWidth);
+  Dec(w, FKGrid.ColWidths[0]);
+  FKGrid.ColWidths[1]:=EnsureRange(FKGrid.ColWidths[1], FKDestWidth, w-MinFKColumnWidth);
+  FKGrid.ColWidths[2]:=Max(FKCommentWidth, w-FKGrid.ColWidths[1]);
   //The grid keeps the focused cell / horizontal scroll position of the
   //previous relation (FixedCols=1): with the cursor in the Comment column the
   //LCL scrolls "Dest. Name" out of view and the FK names are hidden - start
@@ -305,6 +306,22 @@ begin
   else
     //Get Obj XML for undo
     UndoXML:=EERRel.GetObjAsXMLModel;
+end;
+
+procedure TEditorRelationForm.FKGridHeaderSized(Sender: TObject; IsColumn: Boolean;
+  Index: Integer);
+var i, w: Integer;
+begin
+  if not IsColumn then
+    Exit;
+
+  //Keep each divider reachable and each in-place editor within the
+  //scrollable area, even after widening the fixed column.
+  w:=FKGrid.ClientWidth-3*FKGrid.GridLineWidth;
+  FKGrid.ColWidths[0]:=EnsureRange(FKGrid.ColWidths[0], MinFKColumnWidth, w-FKCommentWidth);
+  Dec(w, FKGrid.ColWidths[0]);
+  for i:=FKGrid.FixedCols to FKGrid.ColCount-1 do
+    FKGrid.ColWidths[i]:=EnsureRange(FKGrid.ColWidths[i], MinFKColumnWidth, w);
 end;
 
 procedure TEditorRelationForm.CreateRefDefCBoxClick(Sender: TObject);

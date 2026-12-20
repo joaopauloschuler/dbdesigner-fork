@@ -50,16 +50,17 @@ type
     procedure DoKeyDown(Sender: TObject; var Key: Word;
       Shift: TShiftState);
     procedure SetData(theEERModel: TEERModel; theTableEditor: TForm; theTableColumn: TEERColumn; theDatatype: TEERDatatype;
-      DatatypeParams: string; winleft: integer = -1; wintop: integer = -1);
+      DatatypeParams: string);
     function GetDatatype: TEERDatatype;
     function GetParams: string;
     procedure ApplyChanges(mode: integer = -1);
-    procedure HideEdit;
+    procedure HideEdit(FocusGrid: Boolean = True);
     procedure DoTheExit(Sender: TObject);
     procedure DoTheCloseUp(Sender: TObject);
   private
     TableEditor: TForm;
     EERModel: TEERModel;
+    InitialText: string;
   public
     { Public declarations }
     Datatype: TEERDatatype;
@@ -68,6 +69,7 @@ type
   end;
 
   const
+    goExit=0;
     goUp=1;
     goDown=2;
     goLeft=3;
@@ -88,17 +90,10 @@ begin
   BevelInner:=bvNone;
   BevelOuter:=bvNone;
 
-
-  Width:=118;
-  Height:=18;
-
-
   DatatypeCBox:=TComboBox.Create(Sender);
   DatatypeCBox.Parent:=self;
-  DatatypeCBox.Left:=0;
-  DatatypeCBox.Top:=-1;
-  DatatypeCBox.Width:=118;
-  DatatypeCBox.Height:=20;
+  DatatypeCBox.AutoSize:=False;
+  DatatypeCBox.Align:=alClient;
   DatatypeCBox.Style:=csDropDown;
   DatatypeCBox.AutoComplete:=True;
 
@@ -112,7 +107,7 @@ begin
 end;
 
 procedure TEditorTableFieldDatatypeInplaceEditor.SetData(theEERModel: TEERModel; theTableEditor: TForm; theTableColumn: TEERColumn; theDatatype: TEERDatatype;
-  DatatypeParams: string; winleft: integer = -1; wintop: integer = -1);
+  DatatypeParams: string);
 var
   i: integer;
 begin
@@ -120,9 +115,6 @@ begin
   Datatype:=theDatatype;
   TableEditor:=theTableEditor;
   TableColumn:=theTableColumn;
-
-  Left:=winleft;
-  Top:=wintop;
 
   //Add datatypes
   DatatypeCBox.Items.Clear;
@@ -134,7 +126,7 @@ begin
 
   if(theDatatype.ParamRequired)and(Pos('(', DatatypeCBox.Text)=0)then
     DatatypeCBox.Text:=DatatypeCBox.Text+'()';
-
+  InitialText:=DatatypeCBox.Text;
 
   Show;
   BringToFront;
@@ -250,7 +242,11 @@ procedure TEditorTableFieldDatatypeInplaceEditor.ApplyChanges(mode: integer = -1
 var theDatatype: TEERDatatype;
   i: Integer;
 begin
-  theDatatype:=GetDatatype;
+  //Parentheses can belong to the type name itself (e.g. Varchar(45)).
+  //Only parse edited text so an unchanged type keeps its ID and options.
+  theDatatype:=nil;
+  if DatatypeCBox.Text<>InitialText then
+    theDatatype:=GetDatatype;
 
   if(theDatatype<>nil)and
     (theDatatype<>Datatype)then
@@ -263,7 +259,10 @@ begin
   if(theDatatype<>nil)then
     TableColumn.DatatypeParams:=GetParams;
 
-  HideEdit;
+  //OnExit should leave focus on the clicked control.
+  HideEdit(mode<>goExit);
+  if mode=goExit then
+    Exit;
 
   //If this is the last datatype, create new row
   if(TEditorTableForm(TableEditor).ColumnGrid.Row=
@@ -279,16 +278,20 @@ begin
 
 end;
 
-procedure TEditorTableFieldDatatypeInplaceEditor.HideEdit;
+procedure TEditorTableFieldDatatypeInplaceEditor.HideEdit(FocusGrid: Boolean);
 begin
   TEditorTableForm(TableEditor).DoCellEdit:=False;
-  TEditorTableForm(TableEditor).ColumnGrid.SetFocus;
+  if FocusGrid then
+    TEditorTableForm(TableEditor).ColumnGrid.SetFocus;
   Hide;
+  //The type icon and options can change even when focus leaves the grid.
+  TEditorTableForm(TableEditor).ColumnGrid.Invalidate;
 end;
 
 procedure TEditorTableFieldDatatypeInplaceEditor.DoTheExit(Sender: TObject);
 begin
-  ApplyChanges;
+  if TEditorTableForm(TableEditor).DoCellEdit then
+    ApplyChanges(goExit);
 end;
 
 procedure TEditorTableFieldDatatypeInplaceEditor.DoTheCloseUp(Sender: TObject);

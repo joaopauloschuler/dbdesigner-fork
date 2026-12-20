@@ -73,9 +73,11 @@ object EditorRelationForm: TEditorRelationForm
       DefaultColWidth = 84
       DefaultRowHeight = 16
       Flat = True
-      Options = [goFixedVertLine, goFixedHorzLine, goVertLine, goHorzLine, goRangeSelect, goEditing]
-      ScrollBars = ssVertical
+      Options = [goFixedVertLine, goFixedHorzLine, goVertLine, goHorzLine, goRangeSelect, goColSizing, goEditing, goThumbTracking, goSmoothScroll, goFixedColSizing, goTruncCellHints]
+      ScrollBars = ssAutoBoth
+      ShowHint = True
       TabOrder = 0
+      OnHeaderSized = FKGridHeaderSized
     end
   end
   object Panel1: TPanel

@@ -50,7 +50,7 @@ type
     procedure SetData(TableEd: TEditorTableForm; theCol, theRow: integer; NewName: string = '');
     procedure ApplyChanges(mode: integer = -1);
     procedure DoTheExit(Sender: TObject);
-    procedure HideEdit;
+    procedure HideEdit(FocusGrid: Boolean = True);
   private
     { Private declarations }
     //winleftpos, wintoppos: integer;
@@ -65,6 +65,7 @@ type
   end;
 
   const
+    goExit=0;
     goUp=1;
     goDown=2;
     goLeft=3;
@@ -82,6 +83,7 @@ begin
   inherited Create(Sender);
 
   BorderStyle:=bsNone;
+  AutoSize:=False;
   Color:=$00E6E7FF;
   Visible:=False;
 
@@ -125,7 +127,6 @@ end;
 
 procedure TEditorTableFieldEdit.SetData(TableEd: TEditorTableForm; theCol, theRow: integer; NewName: string = '');
 var theStr: string;
-  i,  xpos: integer;
 begin
   TableEditor:=TableEd;
 
@@ -134,15 +135,7 @@ begin
 
   Text:='';
 
-  xpos:=0;
-  for i:=0 to Col-1 do
-    xpos:=xpos+TableEditor.ColumnGrid.ColWidths[i];
-
-  Left:=TableEditor.MidLeftPnl.Width+xpos+3;
-  Top:=TableEditor.MidPnl.Top+
-    19*(TableEditor.ColumnGrid.Row-TableEditor.ColumnGrid.TopRow+1)+4;
-  Width:=TableEditor.ColumnGrid.ColWidths[Col]-2;
-  Height:=16;
+  TableEditor.PositionCellEditor(Self, Col, Row+1);
 
   if(NewName<>'')then
     Text:=NewName
@@ -174,21 +167,16 @@ end;
 procedure TEditorTableFieldEdit.ApplyChanges(mode: integer = -1);
 var theStr: string;
   theColumn: TEERColumn;
-  i, j, moveBy: integer;
+  i, j, Step, NextRow, LastRow: integer;
   GridKey: Word;
   theValue: string;
   NewRowWasAdded: Boolean;
 begin
   NewRowWasAdded:=False;
 
-  try
-    if(CanFocus)then
-      SetFocus
-    else
-      Exit;
-  except
+  //MouseDown can also call this after OnExit has hidden the editor.
+  if not CanFocus then
     Exit;
-  end;
 
   theStr:=Text;
 
@@ -278,7 +266,9 @@ begin
   TableEditor.CheckPrimaryIndex;
   TableEditor.RefreshCurrentIndex;
 
-  if(mode=-1)then
+  if mode=goExit then
+    HideEdit(False)
+  else if(mode=-1)then
   begin
     //Edit the new created row
     {if(Col=1)and(TableEditor.ColumnGrid.Row=TableEditor.ColumnGrid.RowCount-1)then
@@ -294,50 +284,27 @@ begin
       HideEdit;
     end;
   end
-  else if(mode=goUp)then
+  else if(mode=goUp)or(mode=goDown)then
   begin
-    if(Row>0)then
+    if mode=goUp then
+      Step:=-1
+    else
+      Step:=1;
+    NextRow:=Row+Step;
+    LastRow:=TableEditor.EERTable.Columns.Count-1;
+    if Col=1 then
     begin
-      moveBy:=1;
-      //Catch OutOfIndex Error, when no Columns have been create so far
-      if(Row-moveBy<TableEditor.EERTable.Columns.Count)then
-        while(TEERColumn(TableEditor.EERTable.Columns[Row-moveBy]).IsForeignKey)and
-          (Col=1)do
-        begin
-          inc(moveBy);
-
-          if(Row-moveBy<0)then
-            break;
-        end;
-
-      if(Row-moveBy<0)then
-        moveBy:=0;
-
-      TableEditor.ColumnGrid.Row:=Row-moveBy+1;
-      SetData(TableEditor, Col, TableEditor.ColumnGrid.Row-1);
+      while (NextRow>=0)and(NextRow<=LastRow)and
+        TEERColumn(TableEditor.EERTable.Columns[NextRow]).IsForeignKey do
+        Inc(NextRow, Step);
+      //Only Column Name can move to the blank append row.
+      Inc(LastRow);
     end;
-  end
-  else if(mode=goDown)then
-  begin
-    if(Row<TableEditor.ColumnGrid.RowCount-2)then
+
+    if (NextRow>=0)and(NextRow<=LastRow) then
     begin
-      moveBy:=1;
-      if(Row<TableEditor.ColumnGrid.RowCount-3)then
-      begin
-        while(TEERColumn(TableEditor.EERTable.Columns[Row+moveBy]).IsForeignKey)and
-        (Col=1)do
-        begin
-          inc(moveBy);
-
-          if(Row+moveBy>=TableEditor.ColumnGrid.RowCount-2)then
-            break;
-        end;
-      end;
-
-      TableEditor.ColumnGrid.Row:=Row+moveBy+1;
-      SetData(TableEditor, Col, TableEditor.ColumnGrid.Row-1);
-      {TableEditor.ColumnGrid.Row:=TableEditor.ColumnGrid.Row+1;
-      SetData(TableEditor, Col, TableEditor.ColumnGrid.Row)}
+      TableEditor.ColumnGrid.Row:=NextRow+1;
+      SetData(TableEditor, Col, NextRow);
     end;
   end
   else if(mode=goRight)or(mode=goLeft)then
@@ -366,18 +333,18 @@ end;
 procedure TEditorTableFieldEdit.DoTheExit(Sender: TObject);
 begin
   if(TableEditor.DoCellEdit)then
-    ApplyChanges;
+    ApplyChanges(goExit);
 end;
 
-procedure TEditorTableFieldEdit.HideEdit;
+procedure TEditorTableFieldEdit.HideEdit(FocusGrid: Boolean);
 begin
-  //Some workaround to make it work after the unoff. CLX fixes installed
   TableEditor.DoCellEdit:=False;
-  TableEditor.ColumnGrid.SetFocus;
+  if FocusGrid then
+    TableEditor.ColumnGrid.SetFocus;
   Hide;
 
-
-  TableEditor.SetFocusedControl(TableEditor.ColumnGrid);
+  if FocusGrid then
+    TableEditor.SetFocusedControl(TableEditor.ColumnGrid);
   TableEditor.ColumnGrid.Invalidate;
   //No Application.ProcessMessages here (the CLX-era workaround): HideEdit
   //runs from OnExit while the grid is still handling the button press of

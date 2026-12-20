@@ -711,12 +711,13 @@ object EditorTableForm: TEditorTableForm
       GridLineWidth = 0
       Options = [goRangeSelect, goColSizing, goRowMoving, goTabs, goThumbTracking]
       PopupMenu = ColPopupMenu
-      ScrollBars = ssVertical
+      ScrollBars = ssAutoBoth
       TabOrder = 2
       OnDblClick = ColumnGridDblClick
       OnDragDrop = ColumnGridDragDrop
       OnDragOver = ColumnGridDragOver
       OnDrawCell = ColumnGridDrawCell
+      OnHeaderSized = ColumnGridHeaderSized
       OnKeyDown = ColumnGridKeyDown
       OnMouseDown = ColumnGridMouseDown
       OnMouseUp = ColumnGridMouseUp
