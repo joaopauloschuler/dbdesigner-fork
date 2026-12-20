@@ -80,6 +80,14 @@ the step says otherwise.
     its text should stay in row 1. Reopen `productgroup`, select both names
     with Shift, then click **NN** on row 2. Only `groupname` should remain
     selected. Right-click it and verify that **Move Row up** works.
+16. Type `newcolumn` in the blank name cell. Without pressing Enter, click
+    `groupname`. No editor should remain open. Press Enter, rename it and
+    press Enter again. Check that row 2 was renamed and `newcolumn` is the
+    only added column. Edit its **DataType**, type `TINYINT` and click the
+    second name. The type should stick and Enter should edit row 2 again.
+17. Add a name with Enter. Type `TINYINT` and press Enter again. The editors
+    should advance from the new name to its **DataType** and then to the
+    next blank name. Repeat with Tab in place of Enter.
 
 ## Relation Editor
 

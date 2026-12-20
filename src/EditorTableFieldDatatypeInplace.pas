@@ -54,7 +54,7 @@ type
     function GetDatatype: TEERDatatype;
     function GetParams: string;
     procedure ApplyChanges(mode: integer = -1);
-    procedure HideEdit;
+    procedure HideEdit(FocusGrid: Boolean = True);
     procedure DoTheExit(Sender: TObject);
     procedure DoTheCloseUp(Sender: TObject);
   private
@@ -68,6 +68,7 @@ type
   end;
 
   const
+    goExit=0;
     goUp=1;
     goDown=2;
     goLeft=3;
@@ -253,7 +254,10 @@ begin
   if(theDatatype<>nil)then
     TableColumn.DatatypeParams:=GetParams;
 
-  HideEdit;
+  //OnExit should leave focus on the clicked control.
+  HideEdit(mode<>goExit);
+  if mode=goExit then
+    Exit;
 
   //If this is the last datatype, create new row
   if(TEditorTableForm(TableEditor).ColumnGrid.Row=
@@ -269,16 +273,20 @@ begin
 
 end;
 
-procedure TEditorTableFieldDatatypeInplaceEditor.HideEdit;
+procedure TEditorTableFieldDatatypeInplaceEditor.HideEdit(FocusGrid: Boolean);
 begin
   TEditorTableForm(TableEditor).DoCellEdit:=False;
-  TEditorTableForm(TableEditor).ColumnGrid.SetFocus;
+  if FocusGrid then
+    TEditorTableForm(TableEditor).ColumnGrid.SetFocus;
   Hide;
+  //The type icon and options can change even when focus leaves the grid.
+  TEditorTableForm(TableEditor).ColumnGrid.Invalidate;
 end;
 
 procedure TEditorTableFieldDatatypeInplaceEditor.DoTheExit(Sender: TObject);
 begin
-  ApplyChanges;
+  if TEditorTableForm(TableEditor).DoCellEdit then
+    ApplyChanges(goExit);
 end;
 
 procedure TEditorTableFieldDatatypeInplaceEditor.DoTheCloseUp(Sender: TObject);

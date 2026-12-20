@@ -50,7 +50,7 @@ type
     procedure SetData(TableEd: TEditorTableForm; theCol, theRow: integer; NewName: string = '');
     procedure ApplyChanges(mode: integer = -1);
     procedure DoTheExit(Sender: TObject);
-    procedure HideEdit;
+    procedure HideEdit(FocusGrid: Boolean = True);
   private
     { Private declarations }
     //winleftpos, wintoppos: integer;
@@ -65,6 +65,7 @@ type
   end;
 
   const
+    goExit=0;
     goUp=1;
     goDown=2;
     goLeft=3;
@@ -173,14 +174,9 @@ var theStr: string;
 begin
   NewRowWasAdded:=False;
 
-  try
-    if(CanFocus)then
-      SetFocus
-    else
-      Exit;
-  except
+  //MouseDown can also call this after OnExit has hidden the editor.
+  if not CanFocus then
     Exit;
-  end;
 
   theStr:=Text;
 
@@ -270,7 +266,9 @@ begin
   TableEditor.CheckPrimaryIndex;
   TableEditor.RefreshCurrentIndex;
 
-  if(mode=-1)then
+  if mode=goExit then
+    HideEdit(False)
+  else if(mode=-1)then
   begin
     //Edit the new created row
     {if(Col=1)and(TableEditor.ColumnGrid.Row=TableEditor.ColumnGrid.RowCount-1)then
@@ -335,18 +333,18 @@ end;
 procedure TEditorTableFieldEdit.DoTheExit(Sender: TObject);
 begin
   if(TableEditor.DoCellEdit)then
-    ApplyChanges;
+    ApplyChanges(goExit);
 end;
 
-procedure TEditorTableFieldEdit.HideEdit;
+procedure TEditorTableFieldEdit.HideEdit(FocusGrid: Boolean);
 begin
-  //Some workaround to make it work after the unoff. CLX fixes installed
   TableEditor.DoCellEdit:=False;
-  TableEditor.ColumnGrid.SetFocus;
+  if FocusGrid then
+    TableEditor.ColumnGrid.SetFocus;
   Hide;
 
-
-  TableEditor.SetFocusedControl(TableEditor.ColumnGrid);
+  if FocusGrid then
+    TableEditor.SetFocusedControl(TableEditor.ColumnGrid);
   TableEditor.ColumnGrid.Invalidate;
   //No Application.ProcessMessages here (the CLX-era workaround): HideEdit
   //runs from OnExit while the grid is still handling the button press of
