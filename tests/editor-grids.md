@@ -59,3 +59,10 @@ closing the editor.
 13. In `forumpost`, edit the first **Column Name** and press Down then Up.
     The editor should skip the three foreign keys on the way to `title`
     and back. In **Comments**, Down should move just one row.
+14. Reopen `productgroup`. Select the blank append row and right-click it.
+    Both **Move Row** commands should be disabled. Right-click `groupname`
+    directly and choose **Move Row up**. It should stay selected in row 1.
+    Right-click it again, check that **Move Row up** is disabled, then
+    choose **Move Row down**. Check that `groupname` is selected in row 2
+    and cannot move farther down. Both commands should be disabled on
+    every row of the linked `News` table.

@@ -241,6 +241,7 @@ type
     ColumnGridColumnCaptions: TStringList;
 
     function EditableColumnRow(ARow: Integer): Boolean;
+    function CanMoveColumnRow(Delta: Integer): Boolean;
     function GetColumnDrop(Source: TObject; X, Y: Integer; out ARow: Integer;
       out Datatype: TEERDatatype): Boolean;
     function CanDropOnIndex(Source: TObject): Boolean;
@@ -935,6 +936,12 @@ begin
   Result:=(not TableReadOnly)and(ARow>0)and(ARow<=EERTable.Columns.Count);
 end;
 
+function TEditorTableForm.CanMoveColumnRow(Delta: Integer): Boolean;
+begin
+  Result:=EditableColumnRow(ColumnGrid.Row) and
+    EditableColumnRow(ColumnGrid.Row+Delta);
+end;
+
 //Use the same checks for the drag cursor and for the actual drop.
 function TEditorTableForm.GetColumnDrop(Source: TObject; X, Y: Integer;
   out ARow: Integer; out Datatype: TEERDatatype): Boolean;
@@ -1368,9 +1375,9 @@ begin
     ColumnGrid.Selection:=theRect;
   end;
 
-  SetDatatypeMI.Enabled:=(Not(TableReadOnly))and
-    (ColumnGrid.Row>0)and(ColumnGrid.Row<=EERTable.Columns.Count)and
-    (SetDatatypeMI.Count>0);
+  SetDatatypeMI.Enabled:=EditableColumnRow(ColumnGrid.Row) and (SetDatatypeMI.Count>0);
+  MoveRowupMI.Enabled:=CanMoveColumnRow(-1);
+  MoveRowdownMI.Enabled:=CanMoveColumnRow(1);
 end;
 
 procedure TEditorTableForm.SetDatatypeMIClick(Sender: TObject);
@@ -2308,7 +2315,7 @@ end;
 
 procedure TEditorTableForm.MoveRowupMIClick(Sender: TObject);
 begin
-  if(ColumnGrid.Row>1)then
+  if CanMoveColumnRow(-1) then
   begin
     EERTable.Columns.Move(ColumnGrid.Row-1, ColumnGrid.Row-2);
     ColumnGrid.Row:=ColumnGrid.Row-1;
@@ -2319,7 +2326,7 @@ end;
 
 procedure TEditorTableForm.MoveRowdownMIClick(Sender: TObject);
 begin
-  if(ColumnGrid.Row<ColumnGrid.RowCount-2)then
+  if CanMoveColumnRow(1) then
   begin
     EERTable.Columns.Move(ColumnGrid.Row-1, ColumnGrid.Row);
     ColumnGrid.Row:=ColumnGrid.Row+1;
