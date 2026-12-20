@@ -8373,6 +8373,7 @@ procedure TEERTable.DoDragDrop(Sender, Source: TObject; X, Y: Integer);
 var i: integer;
   DropedDataType: TEERDatatype;
   theCol: TEERColumn;
+  DatatypeChanged: Boolean;
 begin
   DropedDataType:=nil;
 
@@ -8403,6 +8404,9 @@ begin
 
     if(Assigned(DropedDataType))then
     begin
+      DatatypeChanged:=(theCol.idDatatype<>DropedDataType.id) or
+        (theCol.DatatypeParams<>'');
+
       //Assign Datatype to the Column
       theCol.idDatatype:=
         DropedDataType.id;
@@ -8412,8 +8416,14 @@ begin
 
       //Get Option Defaults
       for i:=0 to DropedDataType.OptionCount-1 do
-        theCol.OptionSelected[i]:=
-          DropedDataType.OptionDefaults[i];
+        if theCol.OptionSelected[i]<>DropedDataType.OptionDefaults[i] then
+        begin
+          theCol.OptionSelected[i]:=DropedDataType.OptionDefaults[i];
+          DatatypeChanged:=True;
+        end;
+
+      if DatatypeChanged then
+        ParentEERModel.ModelHasChanged;
 
       RefreshObj;
 

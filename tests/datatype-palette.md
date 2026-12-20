@@ -40,6 +40,17 @@ Confirm and save. Common should still include `28` and contain no `36`.
    check that its editor opens. Close it, right-click a different datatype
    and choose **Edit Datatype**. The editor should show the second datatype.
 
+## Saving changes to diagram columns
+
+1. Press **Ctrl+S** in a copy of `order.xml`. Drag **Common → VARCHAR** onto
+   **productgroup.groupname** and choose **File → Close All**. Answer **Yes**
+   to save. Column `443` should have `idDatatype="20"`.
+2. Reopen and repeat. The unchanged drop should close without prompting.
+   Repeat both steps with **All Types → DATE** (ID `14`).
+3. In the saved VARCHAR copy, change only `DatatypeParams` to `(10)` or
+   `OPTIONSELECT` to `Value="1"` on column `443`. Repeat step 1. Clearing
+   the length or resetting the option to `0` should prompt on close.
+
 ## Tab captions and click targets
 
 On GTK2, open a copy of `order.xml` with `ApplicationFontSize` set to 8, 11
