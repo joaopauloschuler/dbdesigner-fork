@@ -96,6 +96,11 @@ the step says otherwise.
     saves the edit and moves just once. Select `idproductgroup` again, then
     press Shift+Down, Shift+Tab and Tab. Only the blank name cell should
     be selected and open for editing.
+19. Select the first **DataType**, press Shift+Down to select both rows,
+    then press Enter and Tab. Only the blank name cell should be selected.
+    Press Enter and Delete. Both columns should remain. Repeat from the
+    first **Column Name** with Down in place of Tab. Check that Shift+Up
+    then selects the blank row and `groupname` only.
 
 ## Relation Editor
 

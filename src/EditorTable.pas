@@ -1167,9 +1167,14 @@ end;
 procedure TEditorTableForm.SetDoCellEdit(Value: Boolean);
 begin
   FDoCellEdit:=Value;
-  //The default wheel action moves the grid cursor underneath the editor.
   if Value then
-    ColumnGrid.MouseWheelOption:=mwGrid
+  begin
+    //Keep the current range but stop extending it. After Shift+Down, Tab
+    //or Down in an editor could otherwise select through the append row.
+    TColumnGridAccess(ColumnGrid).SelectActive:=False;
+    //The default wheel action moves the grid cursor underneath the editor.
+    ColumnGrid.MouseWheelOption:=mwGrid;
+  end
   else
     ColumnGrid.MouseWheelOption:=mwCursor;
 end;
