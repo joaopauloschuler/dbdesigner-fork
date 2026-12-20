@@ -112,8 +112,10 @@ type
     procedure CommonDatatypesPBoxClick(Sender: TObject);
     procedure AllDatatypesPBoxClick(Sender: TObject);
   private
-    { Private declarations }
-    CommonDataTypesListViewRowHeight: integer;
+    FCommonModelIndices: array of Integer;
+    function CommonModelIndex(Item: TListItem): Integer;
+    function GetCommonDrop(Source: TObject; X, Y: Integer;
+      out FromIndex, ToIndex: Integer): Boolean;
   public
     { Public declarations }
     EERModel: TEERModel;
@@ -132,8 +134,6 @@ procedure TPaletteDataTypesForm.FormCreate(Sender: TObject);
 var theSize: TSize;
 begin
   DMMain.InitForm(self);
-
-  CommonDataTypesListViewRowHeight:=-1;
 
   PageControl.ShowTabs := False; // was tsNoTabs
   CommonDatatypesPBoxClick(self);
@@ -190,7 +190,8 @@ begin
       DelSBtn.Enabled:=True;}
     end;
 
-    //Display Common DataTypes
+    //IDs can repeat and unresolved IDs have no row. Keep each row's model index.
+    SetLength(FCommonModelIndices, theModel.CommonDataType.Count);
     for i:=0 to theModel.CommonDataType.Count-1 do
     begin
       theDatatype:=theModel.GetDataType(StrToInt(theModel.CommonDataType[i]));
@@ -198,6 +199,7 @@ begin
       if(Assigned(theDatatype))then
       begin
         TheListItem:=CommonDataTypesListView.Items.Add;
+        FCommonModelIndices[TheListItem.Index]:=i;
         TheListItem.Caption:=theDatatype.TypeName;
         TheListItem.ImageIndex:=theDatatype.group;
         TheListItem.Data:=theDatatype;
@@ -319,8 +321,6 @@ var
 begin
   Canvas := CommonDataTypesListView.Canvas;
   Rect := Item.DisplayRect(drBounds);
-  if(CommonDataTypesListViewRowHeight=-1)then
-    CommonDataTypesListViewRowHeight:=Rect.Bottom-Rect.Top;
 
   with Canvas do
   begin
@@ -362,10 +362,12 @@ procedure TPaletteDataTypesForm.CommonDataTypesListViewMouseDown(
 var theItem: TListItem;
 begin
   theItem:=CommonDataTypesListView.GetItemAt(X, Y);
-  if(theItem<>nil)then
-    CommonDataTypesListView.Selected:=theItem;
+  if CommonModelIndex(theItem)<0 then
+    Exit;
 
-  CommonDataTypesListView.BeginDrag(False, 5);
+  CommonDataTypesListView.Selected:=theItem;
+  if Button=mbLeft then
+    CommonDataTypesListView.BeginDrag(False, 5);
 end;
 
 procedure TPaletteDataTypesForm.FormCloseQuery(Sender: TObject;
@@ -452,35 +454,53 @@ begin
   DatatypesPopupMenu.Popup(Mouse.CursorPos.X, Mouse.CursorPos.Y);
 end;
 
+function TPaletteDataTypesForm.CommonModelIndex(Item: TListItem): Integer;
+var Row, ID: Integer;
+begin
+  Result:=-1;
+  if (EERModel=nil) or (Item=nil) or (Item.Data=nil) then
+    Exit;
+
+  Row:=Item.Index;
+  if (Row<0) or (Row>=Length(FCommonModelIndices)) then
+    Exit;
+
+  Result:=FCommonModelIndices[Row];
+  if (Result>=EERModel.CommonDataType.Count) or
+    not TryStrToInt(EERModel.CommonDataType[Result], ID) or
+    (EERModel.GetDataType(ID)<>Item.Data) then
+    Result:=-1;
+end;
+
+function TPaletteDataTypesForm.GetCommonDrop(Source: TObject; X, Y: Integer;
+  out FromIndex, ToIndex: Integer): Boolean;
+begin
+  Result:=False;
+  if (Source<>CommonDataTypesListView) or
+    not PtInRect(CommonDataTypesListView.ClientRect, Point(X, Y)) then
+    Exit;
+
+  FromIndex:=CommonModelIndex(CommonDataTypesListView.Selected);
+  ToIndex:=CommonModelIndex(CommonDataTypesListView.GetItemAt(X, Y));
+  Result:=(FromIndex>=0) and (ToIndex>=0) and (FromIndex<>ToIndex);
+end;
+
 procedure TPaletteDataTypesForm.CommonDataTypesListViewDragDrop(Sender,
   Source: TObject; X, Y: Integer);
-var newPos, oldid, p: integer;
+var FromIndex, ToIndex: Integer;
 begin
-  //Droped on itself
-  if(Sender=Source)and(CommonDataTypesListViewRowHeight>-1)and(CommonDataTypesListView.Selected<>nil)then
-  begin
-    if(Assigned(CommonDataTypesListView.Selected.Data))then
-    begin
-      newPos:=Y div CommonDataTypesListViewRowHeight;
-      oldid:=TEERDatatype(CommonDataTypesListView.Selected.Data).id;
+  if not GetCommonDrop(Source, X, Y, FromIndex, ToIndex) then
+    Exit;
 
-      p:=EERModel.CommonDataType.IndexOf(IntToStr(oldid));
-      if(p>-1)then
-        EERModel.CommonDataType.Delete(p);
-
-      EERModel.CommonDataType.Insert(newPos, IntToStr(oldid));
-
-      DisplayDataTypes(EERModel);
-    end;
-  end;
+  EERModel.CommonDataType.Move(FromIndex, ToIndex);
+  DisplayDataTypes(EERModel);
 end;
 
 procedure TPaletteDataTypesForm.CommonDataTypesListViewDragOver(Sender,
   Source: TObject; X, Y: Integer; State: TDragState; var Accept: Boolean);
+var FromIndex, ToIndex: Integer;
 begin
-  Accept:=False;
-  if(Source<>nil)then
-    Accept:=(Sender=Source);
+  Accept:=GetCommonDrop(Source, X, Y, FromIndex, ToIndex);
 end;
 
 procedure TPaletteDataTypesForm.AddDatatypetoCommonMIShow(Sender: TObject);
