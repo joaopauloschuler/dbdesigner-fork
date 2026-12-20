@@ -1,0 +1,26 @@
+# Manual regression for Table Editor grid gestures
+
+Build with `lazbuild DBDesignerFork.lpi`. Open `bin/Examples/order.xml` in
+Design mode and double-click `productgroup`. Discard the test changes when
+closing the editor.
+
+1. Drag the right edge of **Column Name** wider, then narrower. Repeat on
+   **DataType**, releasing over the second row's **AI** cell. Only the width
+   should change. Check that the selected row, flags and names stay unchanged
+   and that no editor opens.
+2. Drag from the middle of a heading, the blank append row, and empty space
+   below or to the right of the grid cells onto a populated row. Try dropping
+   on **NN** and **AI** too. No column should move, change, or be created,
+   and no exception should appear. Dragging a real row to any of these
+   empty areas or the header should also leave the table unchanged.
+3. Click **AI** on `groupname` and verify the check mark moves. Click the
+   first name and Shift-click the second to select both. Double-click the
+   blank name cell and enter a new name. Press Enter and check that one
+   column was added and a new blank row remains.
+4. Drag `groupname` by its name onto the first name to move it. Drag it to
+   the **PRIMARY** index's column list and verify it appears once. Reorder
+   the two entries within the list. Drag a datatype from the palette onto a
+   populated row and check that its type changes.
+5. Open the linked `News` table. Resize a heading, drag one name onto
+   another and try a palette drop. Widths should remain adjustable and the
+   read-only table's order, datatypes and flags should stay unchanged.
