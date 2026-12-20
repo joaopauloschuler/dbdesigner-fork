@@ -111,6 +111,11 @@ the step says otherwise.
     digits in the type of `title`, replace them with 72 and check that
     **BINARY** stays on. Clear **BINARY** on `groupname` and type `TINYINT`
     for its type. The length should disappear and **UNSIGNED** should be on.
+21. In `productgroup`, click the last **L** of **ZEROFILL** on
+    `idproductgroup`. Only **ZEROFILL** should turn on. Click its checkbox
+    to turn it off. Click the gap between **UNSIGNED** and the **ZEROFILL**
+    checkbox. Neither flag should change. Widen **Column Name**, scroll
+    horizontally until both flags are visible and repeat.
 
 ## Relation Editor
 

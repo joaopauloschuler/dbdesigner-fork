@@ -36,7 +36,6 @@ object PaletteDataTypesForm: TPaletteDataTypesForm
       ActivePage = AllDataTypesSheet
       Align = alClient
       TabOrder = 0
-      OnResize = PageControlResize
       object CommonDatatypesSheet: TTabSheet
         Caption = 'Common'
         ImageIndex = 1
@@ -82,10 +81,11 @@ object PaletteDataTypesForm: TPaletteDataTypesForm
           Pen.Color = clWhite
         end
         object AllDataTypesTV: TTreeView
-          Left = 0
-          Top = 2
-          Width = 211
-          Height = 227
+          Left = 1
+          Top = 0
+          Width = 212
+          Height = 179
+          Align = alClient
           BorderStyle = bsSingle
           Color = clBtnFace
           Images = DatatypesImgList
@@ -123,7 +123,6 @@ object PaletteDataTypesForm: TPaletteDataTypesForm
           ReadOnly = True
           ScrollBars = ssAutoBoth
           TabOrder = 0
-          OnCustomDrawItem = AllDataTypesTVCustomDrawItem
           OnDblClick = CommonDataTypesListViewDblClick
           OnMouseDown = AllDataTypesTVMouseDown
           OnMouseEnter = AllDataTypesTVMouseEnter
@@ -143,6 +142,7 @@ object PaletteDataTypesForm: TPaletteDataTypesForm
         Top = 0
         Width = 221
         Height = 20
+        Stretch = True
         Picture.Data = {
           07544269746D617016340000424D16340000000000003600000028000000DD00
           0000140000000100180000000000E0330000120B0000120B0000000000000000
@@ -568,6 +568,7 @@ object PaletteDataTypesForm: TPaletteDataTypesForm
         Top = 0
         Width = 221
         Height = 20
+        Stretch = True
         Picture.Data = {
           07544269746D617016340000424D16340000000000003600000028000000DD00
           0000140000000100180000000000E0330000120B0000120B0000000000000000
@@ -1025,19 +1026,19 @@ object PaletteDataTypesForm: TPaletteDataTypesForm
       end
       object CommonDatatypesPBox: TPaintBox
         Tag = 267
-        Left = 10
-        Top = 4
-        Width = 51
-        Height = 13
+        Left = 4
+        Top = 0
+        Width = 64
+        Height = 20
         OnClick = CommonDatatypesPBoxClick
         OnPaint = CommonDatatypesPBoxPaint
       end
       object AllDatatypesPBox: TPaintBox
         Tag = 268
-        Left = 76
-        Top = 4
-        Width = 51
-        Height = 13
+        Left = 68
+        Top = 0
+        Width = 69
+        Height = 20
         OnClick = AllDatatypesPBoxClick
         OnPaint = CommonDatatypesPBoxPaint
       end

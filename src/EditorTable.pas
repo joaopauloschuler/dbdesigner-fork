@@ -240,6 +240,7 @@ type
 
     ColumnGridColumnCaptions: TStringList;
 
+    procedure NextOptionRect(var Bounds: TRect; Datatype: TEERDatatype; Index: Integer);
     procedure SelectColumnName(ARow: Integer);
     function EditableColumnRow(ARow: Integer): Boolean;
     function CanMoveColumnRow(Delta: Integer): Boolean;
@@ -760,10 +761,22 @@ begin
   end;
 end;
 
+//Start with the cell rectangle and advance past each checkbox and caption.
+procedure TEditorTableForm.NextOptionRect(var Bounds: TRect; Datatype: TEERDatatype;
+  Index: Integer);
+begin
+  if Index=0 then
+    Inc(Bounds.Left, 3)
+  else
+    Bounds.Left:=Bounds.Right+10;
+  Bounds.Right:=Bounds.Left+DatatypesImgList.Width+
+    ColumnGrid.Canvas.TextWidth(Datatype.Options[Index]);
+end;
+
 procedure TEditorTableForm.ColumnGridDrawCell(Sender: TObject; ACol,
   ARow: Integer; Rect: TRect; State: TGridDrawState);
-var i, xpos: integer;
-  theSize: TSize;
+var i: integer;
+  OptionRect: TRect;
   theDatatype: TEERDatatype;
 begin
   with ColumnGrid.Canvas do
@@ -839,23 +852,20 @@ begin
           6:
             //Options
             begin
-              xpos:=Rect.Left+3;
-
+              OptionRect:=Rect;
               theDatatype:=TEERDatatype(EERModel.GetDataType(TEERColumn(EERTable.Columns[ARow-1]).idDatatype));
 
               for i:=0 to theDatatype.OptionCount-1 do
               begin
+                NextOptionRect(OptionRect, theDatatype, i);
                 if(TEERColumn(EERTable.Columns[ARow-1]).OptionSelected[i])then
                   DatatypesImgList.Draw(ColumnGrid.Canvas,
-                    xpos, Rect.Top+1, 11)
+                    OptionRect.Left, Rect.Top+1, 11)
                 else
                   DatatypesImgList.Draw(ColumnGrid.Canvas,
-                    xpos, Rect.Top+1, 9);
+                    OptionRect.Left, Rect.Top+1, 9);
 
-                TextOut(xpos+16, Rect.Top+2, theDatatype.Options[i]);
-                theSize:=TextExtent(theDatatype.Options[i]);
-
-                xpos:=xpos+theSize.cx+16+10;
+                TextOut(OptionRect.Left+DatatypesImgList.Width, Rect.Top+2, theDatatype.Options[i]);
               end;
             end;
           7:
@@ -1523,9 +1533,8 @@ end;
 procedure TEditorTableForm.ColumnGridMouseUp(Sender: TObject;
   Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
 var ACol, ARow: Longint;
-  i, xpos, xpos2: integer;
-  theRect: TRect;
-  theSize: TSize;
+  i: integer;
+  OptionRect: TRect;
   theDatatype: TEERDatatype;
   SetAutoInc: Boolean;
 begin
@@ -1597,22 +1606,19 @@ begin
       if(Not(TEERColumn(EERTable.Columns[ARow-1]).IsForeignKey))then
       begin
         theDatatype:=TEERDatatype(EERModel.GetDataType(TEERColumn(EERTable.Columns[ARow-1]).idDatatype));
-        theRect:=ColumnGrid.CellRect(ACol, ARow);
-        xpos:=0;
+        OptionRect:=ColumnGrid.CellRect(ACol, ARow);
 
         for i:=0 to theDatatype.OptionCount-1 do
         begin
-          theSize:=ColumnGrid.Canvas.TextExtent(theDatatype.Options[i]);
-          xpos2:=xpos;
-          xpos:=xpos+theSize.cx+16+5;
-
-          if(X-theRect.Left>=xpos2)and
-            (X-theRect.Left<xpos)then
+          NextOptionRect(OptionRect, theDatatype, i);
+          if PtInRect(OptionRect, Point(X, Y)) then
+          begin
             TEERColumn(EERTable.Columns[ARow-1]).OptionSelected[i]:=
               Not(TEERColumn(EERTable.Columns[ARow-1]).OptionSelected[i]);
+            ColumnGrid.Invalidate;
+            Break;
+          end;
         end;
-
-        ColumnGrid.Invalidate;
       end;
     end;
   end;

@@ -40,7 +40,7 @@ interface
 
 uses
   SysUtils, Types, Classes, Graphics, Controls, Forms, Dialogs,
-  StdCtrls, ExtCtrls, ComCtrls, ImgList, EERModel, StrUtils, Buttons,
+  StdCtrls, ExtCtrls, ComCtrls, ImgList, EERModel, Buttons,
   Menus, LCLType, Qt, EERDM;
 
 type
@@ -72,9 +72,6 @@ type
     AllDatatypesPBox: TPaintBox;
     procedure FormResize(Sender: TObject);
     procedure FormCreate(Sender: TObject);
-    procedure AllDataTypesTVCustomDrawItem(Sender: TCustomTreeView;
-      Node: TTreeNode; State: TCustomDrawState;
-      var DefaultDraw: Boolean);
 
     procedure DisplayDataTypes(theModel: TEERModel);
     procedure CommonDataTypesListViewCustomDrawItem(
@@ -103,7 +100,6 @@ type
     procedure ReinitialMIClick(Sender: TObject);
     procedure ReplaceDatatypeMIClick(Sender: TObject);
     procedure FormDeactivate(Sender: TObject);
-    procedure PageControlResize(Sender: TObject);
     procedure CommonDataTypesListViewMouseEnter(Sender: TObject);
     procedure AllDataTypesTVMouseEnter(Sender: TObject);
     procedure AllDataTypesTVMouseDown(Sender: TObject;
@@ -112,8 +108,13 @@ type
     procedure CommonDatatypesPBoxClick(Sender: TObject);
     procedure AllDatatypesPBoxClick(Sender: TObject);
   private
-    { Private declarations }
-    CommonDataTypesListViewRowHeight: integer;
+    FCommonModelIndices: array of Integer;
+    procedure LayoutTabs;
+    function CommonModelIndex(Item: TListItem): Integer;
+    function GetCommonDrop(Source: TObject; X, Y: Integer;
+      out FromIndex, ToIndex: Integer): Boolean;
+  protected
+    procedure FontChanged(Sender: TObject); override;
   public
     { Public declarations }
     EERModel: TEERModel;
@@ -124,33 +125,51 @@ var
 
 implementation
 
-uses EditorDatatype, Main, MainDM, PaletteDataTypesReplace;
+uses EditorDatatype, Main, MainDM, PaletteDataTypesReplace, LazUTF8, Math;
 
 {$R *.lfm}
 
 procedure TPaletteDataTypesForm.FormCreate(Sender: TObject);
-var theSize: TSize;
 begin
   DMMain.InitForm(self);
 
-  CommonDataTypesListViewRowHeight:=-1;
-
   PageControl.ShowTabs := False; // was tsNoTabs
+  LayoutTabs;
   CommonDatatypesPBoxClick(self);
+end;
 
-  theSize:=Canvas.TextExtent('All Types');
-
-  AllDataTypesTV.Top:=(theSize.cy+6)*-1;
-  AllDataTypesTV.Height:=Height+19;
+procedure TPaletteDataTypesForm.FontChanged(Sender: TObject);
+begin
+  inherited FontChanged(Sender);
+  if Assigned(AllDatatypesPBox) and not (csLoading in ComponentState) then
+    LayoutTabs;
 end;
 
 procedure TPaletteDataTypesForm.FormResize(Sender: TObject);
 begin
   OptionsImg.Left:=Width-OptionsImg.Width-1;
   OptionsImg.BringToFront;
+end;
 
-  AllDataTypesTV.Height:=AllDataTypesSheet.Height+19;
-  AllDataTypesTV.Width:=Width-10;
+function DatatypeCaption(Datatype: TEERDatatype): string;
+var i: Integer;
+  Params: string;
+begin
+  Result:=Datatype.TypeName;
+  if (Datatype.ParamCount<=0) or (Datatype.ParamCount>Length(Datatype.Param)) then
+    Exit;
+
+  Params:='(';
+  for i:=0 to Datatype.ParamCount-1 do
+  begin
+    if i>0 then
+      Params:=Params+', ';
+    Params:=Params+UTF8Copy(Datatype.Param[i], 1, 3);
+  end;
+  Params:=Params+')';
+  if not Datatype.ParamRequired then
+    Params:='['+Params+']';
+  Result:=Result+Params;
 end;
 
 procedure TPaletteDataTypesForm.DisplayDataTypes(theModel: TEERModel);
@@ -190,7 +209,8 @@ begin
       DelSBtn.Enabled:=True;}
     end;
 
-    //Display Common DataTypes
+    //IDs can repeat and unresolved IDs have no row. Keep each row's model index.
+    SetLength(FCommonModelIndices, theModel.CommonDataType.Count);
     for i:=0 to theModel.CommonDataType.Count-1 do
     begin
       theDatatype:=theModel.GetDataType(StrToInt(theModel.CommonDataType[i]));
@@ -198,6 +218,7 @@ begin
       if(Assigned(theDatatype))then
       begin
         TheListItem:=CommonDataTypesListView.Items.Add;
+        FCommonModelIndices[TheListItem.Index]:=i;
         TheListItem.Caption:=theDatatype.TypeName;
         TheListItem.ImageIndex:=theDatatype.group;
         TheListItem.Data:=theDatatype;
@@ -215,12 +236,13 @@ begin
 
       for j:=0 to theModel.Datatypes.Count-1 do
       begin
-        if(TEERDatatype(theModel.Datatypes[j]).group=i)then
+        theDatatype:=TEERDatatype(theModel.Datatypes[j]);
+        if theDatatype.group=i then
         begin
-          TheTypeNode:=AllDataTypesTV.Items.AddChild(TheGroupNode, TEERDatatype(theModel.Datatypes[j]).TypeName);
+          TheTypeNode:=AllDataTypesTV.Items.AddChild(TheGroupNode, DatatypeCaption(theDatatype));
           TheTypeNode.ImageIndex:=TheGroupNode.ImageIndex;
           TheTypeNode.SelectedIndex:=TheGroupNode.SelectedIndex;
-          TheTypeNode.Data:=theModel.Datatypes[j];
+          TheTypeNode.Data:=theDatatype;
         end;
       end;
     end;
@@ -242,74 +264,6 @@ begin
   end;
 end;
 
-procedure TPaletteDataTypesForm.AllDataTypesTVCustomDrawItem(
-  Sender: TCustomTreeView; Node: TTreeNode; State: TCustomDrawState;
-  var DefaultDraw: Boolean);
-var theSize: TSize;
-  theNode: TTreeNode;
-  s: string;
-  i: integer;
-  Canvas: TCanvas;
-  Rect: TRect;
-  Item: TTreeNode;
-begin
-  Canvas := AllDataTypesTV.Canvas;
-  Item := Node;
-  Rect := Node.DisplayRect(True);
-  {with TTreeNode(Item) do begin
-    Offset := (Rect.Right - Rect.Left - Canvas.TextWidth(Text)) div 2;
-    Canvas.Ellipse(Rect);
-    Canvas.TextOut(Offset, 0, Text);
-  end;}
-
-  with Canvas do
-  begin
-    Pen.Color:=clWhite;
-    MoveTo(0, Rect.Top);
-    LineTo(Rect.Right, Rect.Top);
-    Pen.Color:=clBtnShadow;
-    MoveTo(0, Rect.Bottom-1);
-    LineTo(AllDataTypesTV.Width+30, Rect.Bottom-1);
-
-    theNode:=TTreeNode(Item);
-
-
-    if(Assigned(theNode.Data))then
-    begin
-      if(TEERDatatype(theNode.Data).ParamCount>0)then
-      begin
-        theSize:=TextExtent(TEERDatatype(theNode.Data).TypeName);
-
-        s:='(';
-
-        for i:=0 to TEERDatatype(theNode.Data).ParamCount-1 do
-        begin
-          s:=s+LeftStr(TEERDatatype(theNode.Data).Param[i], 3);
-
-          if(i<>TEERDatatype(theNode.Data).ParamCount-1)then
-            s:=s+', ';
-        end;
-
-        s:=s+')';
-
-        if(Not(cdsSelected in State))then
-        begin
-          if(TEERDatatype(theNode.Data).ParamRequired)then
-            Font.Color:=clBlack
-          else
-            Font.Color:=clGray;
-        end
-        else
-          Font.Color:=clWhite;
-
-        TextOut(theSize.cx+22, 2, s);
-      end;
-    end;
-  end;
-
-  DefaultDraw := True; //item already complete
-end;
-
 procedure TPaletteDataTypesForm.CommonDataTypesListViewCustomDrawItem(
   Sender: TCustomListView; Item: TListItem;
   State: TCustomDrawState; var DefaultDraw: Boolean);
@@ -319,8 +273,6 @@ var
 begin
   Canvas := CommonDataTypesListView.Canvas;
   Rect := Item.DisplayRect(drBounds);
-  if(CommonDataTypesListViewRowHeight=-1)then
-    CommonDataTypesListViewRowHeight:=Rect.Bottom-Rect.Top;
 
   with Canvas do
   begin
@@ -362,10 +314,13 @@ procedure TPaletteDataTypesForm.CommonDataTypesListViewMouseDown(
 var theItem: TListItem;
 begin
   theItem:=CommonDataTypesListView.GetItemAt(X, Y);
-  if(theItem<>nil)then
-    CommonDataTypesListView.Selected:=theItem;
+  if CommonModelIndex(theItem)<0 then
+    theItem:=nil;
 
-  CommonDataTypesListView.BeginDrag(False, 5);
+  // Double-click and menu actions use the selection, so clear it on a miss.
+  CommonDataTypesListView.Selected:=theItem;
+  if (Button=mbLeft) and (theItem<>nil) then
+    CommonDataTypesListView.BeginDrag(False, 5);
 end;
 
 procedure TPaletteDataTypesForm.FormCloseQuery(Sender: TObject;
@@ -452,35 +407,61 @@ begin
   DatatypesPopupMenu.Popup(Mouse.CursorPos.X, Mouse.CursorPos.Y);
 end;
 
+function TPaletteDataTypesForm.CommonModelIndex(Item: TListItem): Integer;
+var Row, ID: Integer;
+begin
+  Result:=-1;
+  if (EERModel=nil) or (Item=nil) or (Item.Data=nil) then
+    Exit;
+
+  Row:=Item.Index;
+  if (Row<0) or (Row>=Length(FCommonModelIndices)) then
+    Exit;
+
+  Result:=FCommonModelIndices[Row];
+  if (Result>=EERModel.CommonDataType.Count) or
+    not TryStrToInt(EERModel.CommonDataType[Result], ID) or
+    (EERModel.GetDataType(ID)<>Item.Data) then
+    Result:=-1;
+end;
+
+function TPaletteDataTypesForm.GetCommonDrop(Source: TObject; X, Y: Integer;
+  out FromIndex, ToIndex: Integer): Boolean;
+var i: Integer;
+begin
+  Result:=False;
+  if (Source<>CommonDataTypesListView) or
+    not PtInRect(CommonDataTypesListView.ClientRect, Point(X, Y)) then
+    Exit;
+
+  FromIndex:=CommonModelIndex(CommonDataTypesListView.Selected);
+  ToIndex:=CommonModelIndex(CommonDataTypesListView.GetItemAt(X, Y));
+  if (FromIndex<0) or (ToIndex<0) then
+    Exit;
+
+  // Moving within a run of identical IDs leaves the saved order unchanged.
+  for i:=Min(FromIndex, ToIndex) to Max(FromIndex, ToIndex)-1 do
+    if EERModel.CommonDataType[i]<>EERModel.CommonDataType[i+1] then
+      Exit(True);
+end;
+
 procedure TPaletteDataTypesForm.CommonDataTypesListViewDragDrop(Sender,
   Source: TObject; X, Y: Integer);
-var newPos, oldid, p: integer;
+var FromIndex, ToIndex: Integer;
 begin
-  //Droped on itself
-  if(Sender=Source)and(CommonDataTypesListViewRowHeight>-1)and(CommonDataTypesListView.Selected<>nil)then
-  begin
-    if(Assigned(CommonDataTypesListView.Selected.Data))then
-    begin
-      newPos:=Y div CommonDataTypesListViewRowHeight;
-      oldid:=TEERDatatype(CommonDataTypesListView.Selected.Data).id;
+  if not GetCommonDrop(Source, X, Y, FromIndex, ToIndex) then
+    Exit;
 
-      p:=EERModel.CommonDataType.IndexOf(IntToStr(oldid));
-      if(p>-1)then
-        EERModel.CommonDataType.Delete(p);
-
-      EERModel.CommonDataType.Insert(newPos, IntToStr(oldid));
-
-      DisplayDataTypes(EERModel);
-    end;
-  end;
+  EERModel.CommonDataType.Move(FromIndex, ToIndex);
+  EERModel.ModelHasChanged;
+  DisplayDataTypes(EERModel);
 end;
 
 procedure TPaletteDataTypesForm.CommonDataTypesListViewDragOver(Sender,
   Source: TObject; X, Y: Integer; State: TDragState; var Accept: Boolean);
+var FromIndex, ToIndex: Integer;
 begin
-  Accept:=False;
-  if(Source<>nil)then
-    Accept:=(Sender=Source);
+  Accept:=GetCommonDrop(Source, X, Y, FromIndex, ToIndex);
 end;
 
 procedure TPaletteDataTypesForm.AddDatatypetoCommonMIShow(Sender: TObject);
@@ -535,20 +516,30 @@ end;
 procedure TPaletteDataTypesForm.DelDatatypefromCommonDatatypesMIClick(
   Sender: TObject);
 var p: integer;
+  theDT: TEERDatatype;
 begin
-  if(GetActiveDatatype<>nil)then
+  if PageControl.ActivePage=CommonDatatypesSheet then
+    p:=CommonModelIndex(CommonDataTypesListView.Selected)
+  else
   begin
-    p:=EERModel.CommonDataType.IndexOf(IntToStr(GetActiveDatatype.id));
-    if(p>-1)then
-      EERModel.CommonDataType.Delete(p);
-
-    DisplayDataTypes(EERModel);
+    // All Types identifies only the datatype, so remove its first occurrence.
+    theDT:=GetActiveDatatype;
+    if theDT=nil then
+      Exit;
+    p:=EERModel.CommonDataType.IndexOf(IntToStr(theDT.id));
   end;
+
+  if p<0 then
+    Exit;
+
+  EERModel.CommonDataType.Delete(p);
+  EERModel.ModelHasChanged;
+  DisplayDataTypes(EERModel);
 end;
 
 procedure TPaletteDataTypesForm.DeleteDatatypeMIClick(Sender: TObject);
 var theDT: TEERDatatype;
-  id, i, j: integer;
+  id, CommonID, i, j: integer;
 begin
   theDT:=GetActiveDatatype;
 
@@ -561,10 +552,12 @@ begin
       'The datatype will be replaced by the default datatype if it is used in existing tables.', 234, theDT.TypeName),
       mtConfirmation, [mbYes, mbNo], 0)=mrYes)then
     begin
-      //Delete from common Datatypes
-      DelDatatypefromCommonDatatypesMIClick(self);
-
       id:=theDT.id;
+
+      // Deleting the datatype invalidates every occurrence in Common.
+      for i:=EERModel.CommonDataType.Count-1 downto 0 do
+        if TryStrToInt(EERModel.CommonDataType[i], CommonID) and (CommonID=id) then
+          EERModel.CommonDataType.Delete(i);
 
       //Replace datatype in Tables
       for i:=0 to EERModel.ComponentCount-1 do
@@ -581,6 +574,7 @@ begin
 
       //Remove from Datatypes
       EERModel.Datatypes.Delete(EERModel.Datatypes.IndexOf(theDT));
+      EERModel.ModelHasChanged;
 
       DisplayDataTypes(EERModel);
       EERModel.Refresh;
@@ -596,6 +590,7 @@ begin
     if(GetActiveDatatype<>nil)then
     begin
       EERModel.CommonDataType.Add(IntToStr(GetActiveDatatype.id));
+      EERModel.ModelHasChanged;
 
       DisplayDataTypes(EERModel);
     end;
@@ -652,11 +647,6 @@ begin
       sendCLXEvent(Application.MainForm.Handle, QCustomEvent_create(QEventType_RestoreStayOnTopForms, self));
 end;
 
-procedure TPaletteDataTypesForm.PageControlResize(Sender: TObject);
-begin
-  AllDataTypesTV.Height:=AllDataTypesSheet.Height+19;
-end;
-
 procedure TPaletteDataTypesForm.CommonDataTypesListViewMouseEnter(
   Sender: TObject);
 begin
@@ -673,21 +663,63 @@ procedure TPaletteDataTypesForm.AllDataTypesTVMouseDown(Sender: TObject;
 var theItem: TTreeNode;
 begin
   theItem:=AllDataTypesTV.GetNodeAt(X, Y);
-  if(theItem<>nil)then
-  begin
+  if theItem<>nil then
     theItem.MakeVisible;
-    AllDataTypesTV.Selected:=theItem;
+  AllDataTypesTV.Selected:=theItem;
+
+  if (Button=mbLeft) and (theItem<>nil) and (theItem.Data<>nil) then
+    AllDataTypesTV.BeginDrag(False, 5);
+end;
+
+procedure TPaletteDataTypesForm.LayoutTabs;
+const
+  // Both bitmaps use the same tab edges. Only blank background follows x=137.
+  TabLeft = 4;
+  TabSplit = 68;
+  TabRight = 137;
+  TabWidth = TabSplit-TabLeft;
+var
+  CommonSize, AllSize: TSize;
+  W, H: Integer;
+
+  function ScaledX(X: Integer): Integer;
+  begin
+    Result:=X*W div TabWidth;
   end;
 
-  AllDataTypesTV.BeginDrag(False, 5);
+begin
+  CommonSize:=Canvas.TextExtent(DMMain.GetTranslatedMessage('', CommonDatatypesPBox.Tag));
+  AllSize:=Canvas.TextExtent(DMMain.GetTranslatedMessage('', AllDatatypesPBox.Tag));
+  // Leave room for the sloping edges and keep the last tab clear of Options.
+  W:=EnsureRange(Max(CommonSize.cx, AllSize.cx)+20, TabWidth,
+    OptionsImg.Left*TabWidth div TabRight);
+  // The original strip has 12 pixels of text between the raised borders.
+  H:=Max(TabsImg.Picture.Height, Max(CommonSize.cy, AllSize.cy)*TabsImg.Picture.Height div 12);
+  TabsPnl.Height:=H;
+  OptionsImg.Top:=(H-OptionsImg.Height) div 2;
+  TabsImg.SetBounds(0, 0, ScaledX(TabsImg.Picture.Width), H);
+  Tabs2Img.BoundsRect:=TabsImg.BoundsRect;
+  CommonDatatypesPBox.SetBounds(ScaledX(TabLeft), 0, W, H);
+  AllDatatypesPBox.SetBounds(ScaledX(TabSplit), 0, ScaledX(TabRight)-ScaledX(TabSplit), H);
 end;
 
 procedure TPaletteDataTypesForm.CommonDatatypesPBoxPaint(Sender: TObject);
+var
+  Tab: TPaintBox;
+  S: string;
+  Size: TSize;
 begin
-  //Paint Text (for XTF smooth fonts)
-  TPaintBox(Sender).Canvas.Font.Color:=clBlack;
-  TPaintBox(Sender).Canvas.TextOut(0, 0,
-    DMMain.GetTranslatedMessage('', TPaintBox(Sender).Tag));
+  Tab:=TPaintBox(Sender);
+  S:=DMMain.GetTranslatedMessage('', Tab.Tag);
+  Tab.Canvas.Brush.Style:=bsClear;
+  Tab.Canvas.Font.Color:=clBlack;
+  Size:=Tab.Canvas.TextExtent(S);
+  while (Size.cx>Tab.Width-16) and (Tab.Canvas.Font.Size>1) do
+  begin
+    Tab.Canvas.Font.Size:=Tab.Canvas.Font.Size-1;
+    Size:=Tab.Canvas.TextExtent(S);
+  end;
+  Tab.Canvas.TextOut((Tab.Width-Size.cx) div 2-4, (Tab.Height-Size.cy) div 2, S);
 end;
 
 procedure TPaletteDataTypesForm.CommonDatatypesPBoxClick(Sender: TObject);
