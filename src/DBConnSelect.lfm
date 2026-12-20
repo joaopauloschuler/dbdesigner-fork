@@ -410,7 +410,8 @@ object DBConnSelectForm: TDBConnSelectForm
       ReadOnly = True
       ScrollBars = ssAutoBoth
       TabOrder = 1
-      OnAdvancedCustomDrawItem = DBConnTVCustomDrawItem
+      OnCollapsed = DBConnTVExpansionChanged
+      OnExpanded = DBConnTVExpansionChanged
       OnExpanding = DBConnTVExpanding
       OnClick = DBConnTVClick
       OnMouseDown = DBConnTVMouseDown

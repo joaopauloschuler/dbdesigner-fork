@@ -42,7 +42,7 @@ unit DBConnSelect;
 interface
 
 uses
-  Qt, SysUtils, Types, Classes, Graphics, Controls, Forms, Dialogs,
+  Qt, SysUtils, Types, Classes, Controls, Forms, Dialogs,
   StdCtrls, ImgList, ComCtrls, DBDM, Grids, Buttons, SqlExpr,
   ExtCtrls, IniFiles, Menus, LCLType, StrUtils, Contnrs, TreeNodeSubItems;
 
@@ -105,6 +105,7 @@ type
     procedure ConnectionsListViewDblClick(Sender: TObject);
     procedure DBConnTVExpanding(Sender: TObject; Node: TTreeNode;
       var AllowExpansion: Boolean);
+    procedure DBConnTVExpansionChanged(Sender: TObject; Node: TTreeNode);
     procedure DBConnTVClick(Sender: TObject);
     procedure DBConnTVItemClick(Sender: TObject; Button: TMouseButton;
       Node: TTreeNode; const Pt: TPoint);
@@ -114,9 +115,6 @@ type
     procedure DeleteHostMIClick(Sender: TObject);
     procedure DBConnTVMouseDown(Sender: TObject; Button: TMouseButton;
       Shift: TShiftState; X, Y: Integer);
-    procedure DBConnTVCustomDrawItem(Sender: TCustomTreeView;
-      Node: TTreeNode; State: TCustomDrawState;
-      Stage: TCustomDrawStage; var PaintImages, DefaultDraw: Boolean);
     procedure RefreshDBConnList;
     procedure EditSelectedDBConn;
     procedure EditConnectionMIClick(Sender: TObject);
@@ -772,6 +770,13 @@ begin
     AllowExpansion:=True;
 end;
 
+procedure TDBConnSelectForm.DBConnTVExpansionChanged(Sender: TObject; Node: TTreeNode);
+begin
+  // Only top-level folders use the closed (0) and open (1) images.
+  if Node.Level=0 then
+    Node.ImageIndex:=Ord(Node.Expanded);
+end;
+
 // LCL OnClick is a TNotifyEvent; the CLX OnItemClick handler below needs the
 // clicked node, so resolve it from the mouse position (a click on empty tree
 // space is ignored, as CLX did).
@@ -978,55 +983,6 @@ begin
 
   if(Button=mbLeft)then
     DBConnTV.BeginDrag(False, 5);
-end;
-
-procedure TDBConnSelectForm.DBConnTVCustomDrawItem(
-  Sender: TCustomTreeView; Node: TTreeNode; State: TCustomDrawState;
-  Stage: TCustomDrawStage; var PaintImages, DefaultDraw: Boolean);
-var x: integer;
-  theRect, Rect: TRect;
-  Canvas: TCanvas;
-  Item: TTreeNode;
-begin
-  Item := Node;
-  Canvas := TCustomTreeView(Sender).Canvas;
-  Rect := Node.DisplayRect(True);
-  x:=Rect.Left+2;
-  theRect:=Rect;
-
-  with Canvas do
-  begin
-    Brush.Color:=clWhite;
-    FillRect(Rect);
-    
-    if(Item.ImageIndex>-1)then
-    begin
-      if(Item.Selected)then
-      begin
-        DBConnImgList.Draw(Canvas, x, Rect.Top+1, Item.SelectedIndex);
-
-        theRect.Left:=x+18;
-        Brush.Color:=clHighlight;
-        FillRect(theRect);
-      end
-      else
-        //Draw Folder Open if it is expanded
-        if((Item.ImageIndex=0)and(Item.Expanded))then
-          DBConnImgList.Draw(Canvas, x, Rect.Top+1, 1)
-        else
-          DBConnImgList.Draw(Canvas, x, Rect.Top+1, Item.ImageIndex);
-      x:=x+20;
-    end;
-
-
-    if(Item.Selected)then
-      Font.Color:=clWhite
-    else
-      Font.Color:=clBlack;
-    TextOut(x, Rect.Top+2, Item.Text);
-  end;
-
-  DefaultDraw:=False;
 end;
 
 procedure TDBConnSelectForm.RefreshDBConnList;
