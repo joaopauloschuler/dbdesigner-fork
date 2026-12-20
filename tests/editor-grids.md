@@ -1,4 +1,6 @@
-# Manual regression for Table Editor grid gestures
+# Manual regression for editor grids
+
+## Table Editor
 
 Build with `lazbuild DBDesignerFork.lpi`. Open `bin/Examples/order.xml` in
 Design mode and double-click `productgroup`. Discard the test changes when
@@ -66,3 +68,19 @@ closing the editor.
     choose **Move Row down**. Check that `groupname` is selected in row 2
     and cannot move farther down. Both commands should be disabled on
     every row of the linked `News` table.
+
+## Relation Editor
+
+1. In `order.xml`, double-click `CartRel`. Check that `idonlinecustomer`
+   is fully visible in both name columns and **Comment** fills the rest.
+   Drag each header divider. Only widths should change.
+2. Open a relation with a 50-character source key and a long destination
+   name. Hover over the clipped source to see its full name. Check that
+   the source stays fixed and read-only as you scroll horizontally and
+   edit **Dest. Name** and **Comment**. Repeat with enough keys to show
+   the vertical scrollbar. The caret should stay visible when you press
+   End while editing the destination.
+3. Drag the source divider past the right edge, then drag each divider
+   past its left edge. Check that each can be dragged back and both
+   editable cells remain reachable. Select **Comment**, cancel and open
+   `CartRel` again. The grid should start on the first **Dest. Name** cell.
