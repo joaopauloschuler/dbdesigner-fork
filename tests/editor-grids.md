@@ -88,6 +88,14 @@ the step says otherwise.
 17. Add a name with Enter. Type `TINYINT` and press Enter again. The editors
     should advance from the new name to its **DataType** and then to the
     next blank name. Repeat with Tab in place of Enter.
+18. Select `idproductgroup`. Tab should visit **DataType**, **Default Value**
+    and **Comments** in order. Shift+Tab should retrace those steps to the
+    name, then wrap to **Comments** on the same row. Tab from there should
+    select `groupname`. Repeat with Enter before each Tab or Shift+Tab to
+    edit the cell. Type a default and a comment and check that each key
+    saves the edit and moves just once. Select `idproductgroup` again, then
+    press Shift+Down, Shift+Tab and Tab. Only the blank name cell should
+    be selected and open for editing.
 
 ## Relation Editor
 

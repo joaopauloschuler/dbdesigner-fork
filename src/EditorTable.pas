@@ -1038,55 +1038,40 @@ end;
 procedure TEditorTableForm.ColumnGridKeyDown(Sender: TObject;
   var Key: Word; Shift: TShiftState);
 begin
-  if(Key=VK_TAB)or(Key=VK_RIGHT)then
+  //The in-place editors forward Tab and Shift+Tab as Tab and Left directly
+  //to this handler. Move here and consume the key for native grid events too.
+  if Key in [VK_TAB, VK_LEFT, VK_RIGHT] then
   begin
-    if(ColumnGrid.Col=8)and(Key=VK_RIGHT)then
-    begin
-      ColumnGrid.Col:=1;
-      Key:=0;
-    end
-    else if(ColumnGrid.Col=8)and(Key=VK_TAB)then
-    begin
-      ColumnGrid.Col:=1;
-      //Go down one row
-      if(ColumnGrid.Row<ColumnGrid.RowCount-1)then
-        ColumnGrid.Row:=ColumnGrid.Row+1;
+    //Do not extend a prior Shift+Down selection into the append row.
+    if (Key=VK_TAB)or not (ssShift in Shift) then
+      TColumnGridAccess(ColumnGrid).SelectActive:=False;
 
-      //When in last row, cursor one down and edit, to create new
-      if(ColumnGrid.Row=ColumnGrid.RowCount-1)then
-        Key:=VK_RETURN;
-    end
-    else if(ColumnGrid.Col=3)then
-    begin
-      ColumnGrid.Col:=7;
-      Key:=0;
-    end
-    else if(ColumnGrid.Col=1)then
-    begin
-      ColumnGrid.Col:=3;
-      //Consume the key: otherwise the grid's own Tab/Right handling moves on
-      //again (past the unselectable columns 4-6 to Default Value)
-      Key:=0;
-    end;
-  end;
-
-  if(Key=VK_LEFT)then
-  begin
-    if(ColumnGrid.Col=3)then
-    begin
-      ColumnGrid.Col:=1;
-      Key:=0;
-    end
-    else if(ColumnGrid.Col=7)then
-    begin
-      ColumnGrid.Col:=3;
-      Key:=0;
-    end
-    else if(ColumnGrid.Col=1)then
-    begin
-      ColumnGrid.Col:=8;
-      Key:=0;
-    end;
+    if (Key=VK_LEFT)or((Key=VK_TAB)and(ssShift in Shift)) then
+      case ColumnGrid.Col of
+        1: ColumnGrid.Col:=8;
+        3: ColumnGrid.Col:=1;
+        7: ColumnGrid.Col:=3;
+        8: ColumnGrid.Col:=7;
+      end
+    else
+      case ColumnGrid.Col of
+        1: ColumnGrid.Col:=3;
+        3: ColumnGrid.Col:=7;
+        7: ColumnGrid.Col:=8;
+        8:
+          begin
+            ColumnGrid.Col:=1;
+            //Only forward Tab advances to the next row.
+            if Key=VK_TAB then
+            begin
+              if ColumnGrid.Row<ColumnGrid.RowCount-1 then
+                ColumnGrid.Row:=ColumnGrid.Row+1;
+              if ColumnGrid.Row=ColumnGrid.RowCount-1 then
+                EditCellStr;
+            end;
+          end;
+      end;
+    Key:=0;
   end;
 
   //Use StringEditor
