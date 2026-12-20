@@ -51,3 +51,11 @@ closing the editor.
     the first row scrolls away, then scroll back. The unfinished text should
     return in the same cell. Scroll it away again and click another row.
     Only the original row should change. Repeat with **DataType**.
+12. Reopen `productgroup`. Edit **Default Value** on `groupname` and press
+    Down twice. The editor should stay in that cell without an exception.
+    Press Up then Down and check that the value was saved. Repeat with
+    **Comments**. Tab from that comment should open the blank **Column Name**
+    cell, as should Down while editing the name `groupname`.
+13. In `forumpost`, edit the first **Column Name** and press Down then Up.
+    The editor should skip the three foreign keys on the way to `title`
+    and back. In **Comments**, Down should move just one row.

@@ -166,7 +166,7 @@ end;
 procedure TEditorTableFieldEdit.ApplyChanges(mode: integer = -1);
 var theStr: string;
   theColumn: TEERColumn;
-  i, j, moveBy: integer;
+  i, j, Step, NextRow, LastRow: integer;
   GridKey: Word;
   theValue: string;
   NewRowWasAdded: Boolean;
@@ -286,50 +286,27 @@ begin
       HideEdit;
     end;
   end
-  else if(mode=goUp)then
+  else if(mode=goUp)or(mode=goDown)then
   begin
-    if(Row>0)then
+    if mode=goUp then
+      Step:=-1
+    else
+      Step:=1;
+    NextRow:=Row+Step;
+    LastRow:=TableEditor.EERTable.Columns.Count-1;
+    if Col=1 then
     begin
-      moveBy:=1;
-      //Catch OutOfIndex Error, when no Columns have been create so far
-      if(Row-moveBy<TableEditor.EERTable.Columns.Count)then
-        while(TEERColumn(TableEditor.EERTable.Columns[Row-moveBy]).IsForeignKey)and
-          (Col=1)do
-        begin
-          inc(moveBy);
-
-          if(Row-moveBy<0)then
-            break;
-        end;
-
-      if(Row-moveBy<0)then
-        moveBy:=0;
-
-      TableEditor.ColumnGrid.Row:=Row-moveBy+1;
-      SetData(TableEditor, Col, TableEditor.ColumnGrid.Row-1);
+      while (NextRow>=0)and(NextRow<=LastRow)and
+        TEERColumn(TableEditor.EERTable.Columns[NextRow]).IsForeignKey do
+        Inc(NextRow, Step);
+      //Only Column Name can move to the blank append row.
+      Inc(LastRow);
     end;
-  end
-  else if(mode=goDown)then
-  begin
-    if(Row<TableEditor.ColumnGrid.RowCount-2)then
+
+    if (NextRow>=0)and(NextRow<=LastRow) then
     begin
-      moveBy:=1;
-      if(Row<TableEditor.ColumnGrid.RowCount-3)then
-      begin
-        while(TEERColumn(TableEditor.EERTable.Columns[Row+moveBy]).IsForeignKey)and
-        (Col=1)do
-        begin
-          inc(moveBy);
-
-          if(Row+moveBy>=TableEditor.ColumnGrid.RowCount-2)then
-            break;
-        end;
-      end;
-
-      TableEditor.ColumnGrid.Row:=Row+moveBy+1;
-      SetData(TableEditor, Col, TableEditor.ColumnGrid.Row-1);
-      {TableEditor.ColumnGrid.Row:=TableEditor.ColumnGrid.Row+1;
-      SetData(TableEditor, Col, TableEditor.ColumnGrid.Row)}
+      TableEditor.ColumnGrid.Row:=NextRow+1;
+      SetData(TableEditor, Col, NextRow);
     end;
   end
   else if(mode=goRight)or(mode=goLeft)then
