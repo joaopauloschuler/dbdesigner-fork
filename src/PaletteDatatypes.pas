@@ -363,10 +363,11 @@ var theItem: TListItem;
 begin
   theItem:=CommonDataTypesListView.GetItemAt(X, Y);
   if CommonModelIndex(theItem)<0 then
-    Exit;
+    theItem:=nil;
 
+  // Double-click and menu actions use the selection, so clear it on a miss.
   CommonDataTypesListView.Selected:=theItem;
-  if Button=mbLeft then
+  if (Button=mbLeft) and (theItem<>nil) then
     CommonDataTypesListView.BeginDrag(False, 5);
 end;
 
@@ -693,13 +694,12 @@ procedure TPaletteDataTypesForm.AllDataTypesTVMouseDown(Sender: TObject;
 var theItem: TTreeNode;
 begin
   theItem:=AllDataTypesTV.GetNodeAt(X, Y);
-  if(theItem<>nil)then
-  begin
+  if theItem<>nil then
     theItem.MakeVisible;
-    AllDataTypesTV.Selected:=theItem;
-  end;
+  AllDataTypesTV.Selected:=theItem;
 
-  AllDataTypesTV.BeginDrag(False, 5);
+  if (Button=mbLeft) and (theItem<>nil) and (theItem.Data<>nil) then
+    AllDataTypesTV.BeginDrag(False, 5);
 end;
 
 procedure TPaletteDataTypesForm.CommonDatatypesPBoxPaint(Sender: TObject);

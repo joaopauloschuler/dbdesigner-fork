@@ -1,4 +1,6 @@
-# Manual regression for reordering common datatypes
+# Manual regressions for the Datatypes palette
+
+## Reordering common datatypes
 
 Build with `lazbuild DBDesignerFork.lpi` and open a disposable copy of
 `bin/Examples/order.xml`. Use **Datatypes → Common**.
@@ -18,3 +20,16 @@ To check repeated and unresolved IDs, insert `<COMMON_DATATYPE ID="36" />`
 and `<COMMON_DATATYPE ID="909" />` after the first common datatype in a fresh
 copy. Move the last **GUID** onto **Varchar(45)**. Save and check that the
 common IDs begin with `5, 36, 909, 8` and end with `33, 36, 34, 35`.
+
+## Empty space and datatype selection
+
+1. Open a fresh copy of `order.xml`. In **All Types**, expand **Date and
+   Time Types** and select **DATE**. Drag from below the last row onto
+   **productgroup.groupname**. Select **DATE** again and repeat from the
+   empty space to the right of **DATETIME**. Save after each drag. Column
+   `443` should retain `idDatatype="34"`.
+2. Drag **DATE** itself onto that column and save. Expect `idDatatype="14"`.
+3. On both **All Types** and **Common**, select a datatype and double-click
+   below the last row. No editor should open. Double-click a datatype and
+   check that its editor opens. Close it, right-click a different datatype
+   and choose **Edit Datatype**. The editor should show the second datatype.
