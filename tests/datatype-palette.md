@@ -40,6 +40,18 @@ Confirm and save. Common should still include `28` and contain no `36`.
    check that its editor opens. Close it, right-click a different datatype
    and choose **Edit Datatype**. The editor should show the second datatype.
 
+## Tab captions and click targets
+
+On GTK2, open a copy of `order.xml` with `ApplicationFontSize` set to 8, 11
+and 12 in turn. Repeat at 12 in French (**Commun** and **Tout**).
+
+1. Check that both captions fit inside the tabs, including the bottom of
+   the **y** in **All types**. Click the last letter of **All types**, then
+   the last letter of **Common**. The tab highlight should follow the
+   switch from list to tree and back.
+2. Switch again by clicking the padding beside each caption. Click the
+   arrow at the right and check that the options menu opens.
+
 ## All types tree bounds
 
 Repeat with `ApplicationFontSize` set to 8 and 12 on GTK2.

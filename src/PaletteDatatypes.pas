@@ -109,9 +109,12 @@ type
     procedure AllDatatypesPBoxClick(Sender: TObject);
   private
     FCommonModelIndices: array of Integer;
+    procedure LayoutTabs;
     function CommonModelIndex(Item: TListItem): Integer;
     function GetCommonDrop(Source: TObject; X, Y: Integer;
       out FromIndex, ToIndex: Integer): Boolean;
+  protected
+    procedure FontChanged(Sender: TObject); override;
   public
     { Public declarations }
     EERModel: TEERModel;
@@ -122,7 +125,7 @@ var
 
 implementation
 
-uses EditorDatatype, Main, MainDM, PaletteDataTypesReplace, LazUTF8;
+uses EditorDatatype, Main, MainDM, PaletteDataTypesReplace, LazUTF8, Math;
 
 {$R *.lfm}
 
@@ -131,7 +134,15 @@ begin
   DMMain.InitForm(self);
 
   PageControl.ShowTabs := False; // was tsNoTabs
+  LayoutTabs;
   CommonDatatypesPBoxClick(self);
+end;
+
+procedure TPaletteDataTypesForm.FontChanged(Sender: TObject);
+begin
+  inherited FontChanged(Sender);
+  if Assigned(AllDatatypesPBox) and not (csLoading in ComponentState) then
+    LayoutTabs;
 end;
 
 procedure TPaletteDataTypesForm.FormResize(Sender: TObject);
@@ -649,12 +660,55 @@ begin
     AllDataTypesTV.BeginDrag(False, 5);
 end;
 
-procedure TPaletteDataTypesForm.CommonDatatypesPBoxPaint(Sender: TObject);
+procedure TPaletteDataTypesForm.LayoutTabs;
+const
+  // Both bitmaps use the same tab edges. Only blank background follows x=137.
+  TabLeft = 4;
+  TabSplit = 68;
+  TabRight = 137;
+  TabWidth = TabSplit-TabLeft;
+var
+  CommonSize, AllSize: TSize;
+  W, H: Integer;
+
+  function ScaledX(X: Integer): Integer;
+  begin
+    Result:=X*W div TabWidth;
+  end;
+
 begin
-  //Paint Text (for XTF smooth fonts)
-  TPaintBox(Sender).Canvas.Font.Color:=clBlack;
-  TPaintBox(Sender).Canvas.TextOut(0, 0,
-    DMMain.GetTranslatedMessage('', TPaintBox(Sender).Tag));
+  CommonSize:=Canvas.TextExtent(DMMain.GetTranslatedMessage('', CommonDatatypesPBox.Tag));
+  AllSize:=Canvas.TextExtent(DMMain.GetTranslatedMessage('', AllDatatypesPBox.Tag));
+  // Leave room for the sloping edges and keep the last tab clear of Options.
+  W:=EnsureRange(Max(CommonSize.cx, AllSize.cx)+20, TabWidth,
+    OptionsImg.Left*TabWidth div TabRight);
+  // The original strip has 12 pixels of text between the raised borders.
+  H:=Max(TabsImg.Picture.Height, Max(CommonSize.cy, AllSize.cy)*TabsImg.Picture.Height div 12);
+  TabsPnl.Height:=H;
+  OptionsImg.Top:=(H-OptionsImg.Height) div 2;
+  TabsImg.SetBounds(0, 0, ScaledX(TabsImg.Picture.Width), H);
+  Tabs2Img.BoundsRect:=TabsImg.BoundsRect;
+  CommonDatatypesPBox.SetBounds(ScaledX(TabLeft), 0, W, H);
+  AllDatatypesPBox.SetBounds(ScaledX(TabSplit), 0, ScaledX(TabRight)-ScaledX(TabSplit), H);
+end;
+
+procedure TPaletteDataTypesForm.CommonDatatypesPBoxPaint(Sender: TObject);
+var
+  Tab: TPaintBox;
+  S: string;
+  Size: TSize;
+begin
+  Tab:=TPaintBox(Sender);
+  S:=DMMain.GetTranslatedMessage('', Tab.Tag);
+  Tab.Canvas.Brush.Style:=bsClear;
+  Tab.Canvas.Font.Color:=clBlack;
+  Size:=Tab.Canvas.TextExtent(S);
+  while (Size.cx>Tab.Width-16) and (Tab.Canvas.Font.Size>1) do
+  begin
+    Tab.Canvas.Font.Size:=Tab.Canvas.Font.Size-1;
+    Size:=Tab.Canvas.TextExtent(S);
+  end;
+  Tab.Canvas.TextOut((Tab.Width-Size.cx) div 2-4, (Tab.Height-Size.cy) div 2, S);
 end;
 
 procedure TPaletteDataTypesForm.CommonDatatypesPBoxClick(Sender: TObject);
