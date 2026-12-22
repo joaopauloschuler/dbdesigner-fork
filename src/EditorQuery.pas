@@ -1528,8 +1528,12 @@ function TEditorQueryForm.SelectedStoredSQL: string;
 var Node: TTreeNode;
 begin
   Result:='';
-  Node:=StoredSQLTreeView.Selected;
-  if ClearingStoredSQLTreeView or (Node=nil) or (Node.Data=nil) then
+  // Ctrl-click can leave Selected pointing at a deselected primary node.
+  if ClearingStoredSQLTreeView or (StoredSQLTreeView.SelectionCount<>1) then
+    Exit;
+
+  Node:=StoredSQLTreeView.Selections[0];
+  if (Node=nil) or (Node.Data=nil) then
     Exit;
 
   Result:=TStoredSQLCmd(Node.Data).SQLText;
@@ -1631,17 +1635,20 @@ begin
 end;
 
 procedure TEditorQueryForm.DeleteSQLCommandMIShow(Sender: TObject);
+var i: integer;
 begin
   DeleteSQLCommandMI.Enabled:=False;
-
-  if(StoredSQLTreeView.Selected<>nil)then
-    if(StoredSQLTreeView.Selected.Data<>nil)then
+  for i:=0 to Integer(StoredSQLTreeView.SelectionCount)-1 do
+    if StoredSQLTreeView.Selections[i].Data<>nil then
+    begin
       DeleteSQLCommandMI.Enabled:=True;
+      Exit;
+    end;
 end;
 
 procedure TEditorQueryForm.DeleteSQLCommandMIClick(Sender: TObject);
 var theSQLCmd: TStoredSQLCmd;
-  //ExpandedNodes: TStringList;
+  Deleted: Boolean;
   i: integer;
 begin
   if(TMainForm(Application.MainForm).FActiveEERForm=nil)then
@@ -1649,21 +1656,20 @@ begin
 
   if(not StoredSQLTreeView.IsEditing)then
   begin
-    i:=0;
-    while(i<StoredSQLTreeView.Items.Count)do
+    Deleted:=False;
+    for i:=0 to Integer(StoredSQLTreeView.SelectionCount)-1 do
     begin
-      if(StoredSQLTreeView.Items[i].Selected)and
-        (StoredSQLTreeView.Items[i].Data<>nil)then
+      theSQLCmd:=StoredSQLTreeView.Selections[i].Data;
+      if theSQLCmd<>nil then
       begin
-        theSQLCmd:=StoredSQLTreeView.Items[i].Data;
-
         theEERModel.StoredSQLCmds.Delete(theEERModel.StoredSQLCmds.IndexOf(theSQLCmd));
-        theEERModel.ModelHasChanged;
+        Deleted:=True;
       end;
-
-      inc(i);
     end;
 
+    // ModelHasChanged rebuilds the docked tree and clears its selection.
+    if Deleted then
+      theEERModel.ModelHasChanged;
     RefreshStoredSQLTreeView(theEERModel);
   end;
 end;
@@ -2981,12 +2987,8 @@ begin
   //right-clicked node when it is outside the current selection
   thePos:=StoredSQLTreeView.ScreenToClient(Mouse.CursorPos);
   theNode:=StoredSQLTreeView.GetNodeAt(thePos.X, thePos.Y);
-  if(theNode<>nil)and(Not(theNode.Selected))then
-  begin
-    StoredSQLTreeView.ClearSelection;
-    StoredSQLTreeView.Selected:=theNode;
-    theNode.Selected:=True;
-  end;
+  if (theNode<>nil) and not theNode.MultiSelected then
+    StoredSQLTreeView.Select(theNode);
 
   DeleteSQLCommandMIShow(Sender);
   UpdateStoredSQLActions(Sender);
