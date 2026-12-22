@@ -216,7 +216,7 @@ type
     procedure StoredSQLBtnClick(Sender: TObject);
 
     procedure RefreshStoredSQLTreeView(theModel: TEERModel; ExpandedNodesList: TStringList = nil);
-    procedure StoredSQLTreeViewChange(Sender: TObject; Node: TTreeNode);
+    procedure UpdateStoredSQLActions(Sender: TObject);
     procedure StoredSQLTreeViewCustomDrawItem(Sender: TCustomListView;
       Item: TListItem; Canvas: TCanvas; const Rect: TRect;
       State: TCustomDrawState; Stage: TCustomDrawStage;
@@ -305,6 +305,7 @@ type
     theHintWindow: THintWindow;
     theHintPauseTmr: TTimer;
 
+    function SelectedStoredSQL: string;
     function TryApplyChanges(ShowStatus: Boolean = False): Boolean;
   public
     { Public declarations }
@@ -366,6 +367,7 @@ begin
   SQLMemo.Font.Size:=DMGUI.SQLTextFontSize;
 
   ClearingStoredSQLTreeView:=False;
+  UpdateStoredSQLActions(Self);
 
   //Create the manual Hint Window
   theHintWindow:=THintWindow.Create(nil);
@@ -1409,6 +1411,7 @@ begin
     ClearingStoredSQLTreeView:=True;
     StoredSQLTreeView.Items.Clear;
     ClearingStoredSQLTreeView:=False;
+    UpdateStoredSQLActions(Self);
 
     if(theEERModel<>nil)then
     begin
@@ -1502,23 +1505,6 @@ begin
   end;
 end;
 
-procedure TEditorQueryForm.StoredSQLTreeViewChange(Sender: TObject;
-  Node: TTreeNode);
-begin
-  {if(ClearingStoredSQLTreeView)then
-    Exit;
-
-  if(Node<>nil)then
-  begin
-    if(Node.Data<>nil)then
-      StoredSQLMemo.Text:=TStoredSQLCmd(Node.Data).SQLText
-    else
-      StoredSQLMemo.Text:='';
-  end
-  else
-    StoredSQLMemo.Text:='';}
-end;
-
 procedure TEditorQueryForm.StoredSQLTreeViewCustomDrawItem(
   Sender: TCustomListView; Item: TListItem; Canvas: TCanvas;
   const Rect: TRect; State: TCustomDrawState; Stage: TCustomDrawStage;
@@ -1538,20 +1524,46 @@ begin
   DefaultDraw := False; //item already complete}
 end;
 
-procedure TEditorQueryForm.StoredSQLEditBtnClick(Sender: TObject);
+function TEditorQueryForm.SelectedStoredSQL: string;
+var Node: TTreeNode;
 begin
-  if(StoredSQLTreeView.Selected<>nil)then
-    if(StoredSQLTreeView.Selected.Data<>nil)then
-      if(TStoredSQLCmd(StoredSQLTreeView.Selected.Data).SQLText<>'')then
-        SetSQLMemoText(TStoredSQLCmd(StoredSQLTreeView.Selected.Data).SQLText);
+  Result:='';
+  Node:=StoredSQLTreeView.Selected;
+  if ClearingStoredSQLTreeView or (Node=nil) or (Node.Data=nil) then
+    Exit;
+
+  Result:=TStoredSQLCmd(Node.Data).SQLText;
+  if Trim(Result)='' then
+    Result:='';
+end;
+
+procedure TEditorQueryForm.UpdateStoredSQLActions(Sender: TObject);
+var HasSQL: Boolean;
+begin
+  HasSQL:=SelectedStoredSQL<>'';
+  StoredSQLEditBtn.Enabled:=HasSQL;
+  StoredSQLExecuteBtn.Enabled:=HasSQL;
+  EditSQLCommandsMI.Enabled:=HasSQL;
+  ExecuteSQLCommandMI.Enabled:=HasSQL;
+end;
+
+procedure TEditorQueryForm.StoredSQLEditBtnClick(Sender: TObject);
+var SQL: string;
+begin
+  SQL:=SelectedStoredSQL;
+  if SQL<>'' then
+    SetSQLMemoText(SQL);
 end;
 
 procedure TEditorQueryForm.StoredSQLExecuteBtnClick(Sender: TObject);
+var SQL: string;
 begin
-  StoredSQLEditBtnClick(Sender);
+  SQL:=SelectedStoredSQL;
+  if SQL='' then
+    Exit;
 
-  if(GetSQLMemoText<>'')then
-    ExecSQLBtnClick(Sender);
+  SetSQLMemoText(SQL);
+  ExecSQLBtnClick(Sender);
 end;
 
 procedure TEditorQueryForm.StoredSQLTreeViewEdited(Sender: TObject;
@@ -2977,8 +2989,7 @@ begin
   end;
 
   DeleteSQLCommandMIShow(Sender);
-  ExecuteSQLCommandMI.Enabled:=DeleteSQLCommandMI.Enabled;
-  EditSQLCommandsMI.Enabled:=DeleteSQLCommandMI.Enabled;
+  UpdateStoredSQLActions(Sender);
 end;
 
 procedure TEditorQueryForm.StoredSQLSplitterMoved(Sender: TObject);

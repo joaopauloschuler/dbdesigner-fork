@@ -1526,16 +1526,16 @@ object EditorQueryForm: TEditorQueryForm
         ShowHint = True
         ScrollBars = ssAutoBoth
         TabOrder = 0
-        OnChange = StoredSQLTreeViewChange
+        OnChange = StoredSQLTreeViewItemEnter
         OnCustomDrawItem = StoredSQLTreeViewCustomDrawItem
         OnDblClick = StoredSQLEditBtnClick
         OnDragDrop = StoredSQLTreeViewDragDrop
         OnDragOver = StoredSQLTreeViewDragOver
         OnEdited = StoredSQLTreeViewEdited
         OnEditing = StoredSQLTreeViewEditing
-        OnChange = StoredSQLTreeViewItemEnter
         OnMouseLeave = StoredSQLTreeViewItemExitViewportEnter
         OnMouseMove = StoredSQLTreeViewMouseMove
+        OnSelectionChanged = UpdateStoredSQLActions
       end
       object StoredSQLHeaderPnl: TPanel
         Left = 0
