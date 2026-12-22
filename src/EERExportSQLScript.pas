@@ -250,6 +250,10 @@ begin
       for i:=1 to RegionsListBox.Items.Count-1 do
         if(RegionsListBox.Checked[i])then
           TEERRegion(theRegions[i-1]).GetEERObjsInRegion([EERTable], Tables, ExportSelTablesCBox.Checked);
+
+      // Overlapping regions can contain the same table.
+      for i:=Tables.Count-1 downto 1 do
+        if Tables.IndexOf(Tables[i])<>i then Tables.Delete(i);
     end;
 
     // GetSQLCreateCode skips tables without columns. Exclude them before

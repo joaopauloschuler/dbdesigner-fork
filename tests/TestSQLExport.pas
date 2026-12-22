@@ -79,6 +79,7 @@ procedure TestSelectedSQLExport(Source: TEERModel);
 var
   ExportForm: TEERExportSQLScriptFrom;
   Child, Orders, OriginalParent, EmptyTable, Cart, Customer: TEERTable;
+  Overlap: TEERRegion;
   OrderRel: TEERRel;
   Target, Script: string;
   Data: TStringList;
@@ -143,6 +144,26 @@ begin
       and (Pos('-- Warning: Referenced table onlineorder ', Script) > 0)
       and (Pos('-- Warning: Referenced table product ', Script) = 0),
       'Incorrect external dependencies for onlineorderhasproduct');
+
+    // The selected child is already inside OnlineStore.
+    Overlap := TEERRegion.Create(Source, 'Overlap');
+    try
+      Overlap.Obj_X := Child.Obj_X;
+      Overlap.Obj_Y := Child.Obj_Y;
+      Overlap.Obj_W := Child.Obj_W;
+      Overlap.Obj_H := Child.Obj_H;
+      ExportForm.SetModel(Source);
+      with ExportForm.RegionsListBox do
+      begin
+        Checked[0] := False;
+        Checked[Items.IndexOf('OnlineStore')] := True;
+        Checked[Items.IndexOf(Overlap.ObjName)] := True;
+      end;
+      Check(ExportForm.GetSQLScript = Script, 'Overlapping regions duplicated a table');
+    finally
+      Overlap.Free;
+      ExportForm.SetModel(Source);
+    end;
 
     Orders.SetSelected(True);
     Orders.IsLinkedObject := True;
