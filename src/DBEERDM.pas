@@ -2640,9 +2640,15 @@ begin
               break;
             end;
 
-          //Confirm all unmatched columns together after closing the query.
           if(theColumn=nil)then
-            DropColumns.Add(DMDB.SchemaSQLQuery.FieldByName('Field').AsString)
+          begin
+            //Keep field order: an earlier CHANGE or MODIFY can remove a
+            //dependency on this column. Tag drops for the success count.
+            s:=DMDB.SchemaSQLQuery.FieldByName('Field').AsString;
+            DropColumns.Add(s);
+            SQLStr.AddObject('ALTER TABLE '+AnsiQuotedStr(theTable.ObjName, '`')+
+              ' DROP COLUMN '+AnsiQuotedStr(s, '`'), DropColumns);
+          end
           else
           begin
             //Check if column has to be altered
@@ -2969,20 +2975,21 @@ begin
         for j:=0 to SQL2Str.Count-1 do
           ExecSyncStmt(SQL2Str[j], True);
 
-        for j:=0 to DropColumns.Count-1 do
+        //Execute the approved column changes in their original order.
+        k:=0;
+        for j:=0 to SQLStr.Count-1 do
         begin
-          Log.Add(DMMain.GetTranslatedMessage('Dropping column %s from table %s', 157,
-            DropColumns[j], theTable.ObjName));
+          if(SQLStr.Objects[j]=DropColumns)then
+          begin
+            Log.Add(DMMain.GetTranslatedMessage('Dropping column %s from table %s', 157,
+              DropColumns[k], theTable.ObjName));
+            inc(k);
+          end;
           ErrCount:=SyncErrors.Count;
-          ExecSyncStmt('ALTER TABLE '+AnsiQuotedStr(theTable.ObjName, '`')+
-            ' DROP COLUMN '+AnsiQuotedStr(DropColumns[j], '`'), False);
-          if(SyncErrors.Count=ErrCount)then
+          ExecSyncStmt(SQLStr[j], False);
+          if(SQLStr.Objects[j]=DropColumns)and(SyncErrors.Count=ErrCount)then
             inc(ColumnDelCounter);
         end;
-
-        //Execute the SQL Commandos
-        for j:=0 to SQLStr.Count-1 do
-          ExecSyncStmt(SQLStr[j], False);
 
         //Execute the SQL2 Commandos, again (used for indices)
         //Ignore Errors
