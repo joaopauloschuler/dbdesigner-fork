@@ -84,18 +84,17 @@ Both libraries are loaded on demand by their versioned name, so no `-dev` packag
 
 ### Automated UI self-test
 
-An automated **UI Test Runner** ([`src/UITestRunner.pas`](src/UITestRunner.pas)) programmatically clicks every safe menu item and button, catching and reporting unhandled exceptions with stack traces. It is also reachable from the running application via *Database → Run UI Tests*.
+The [UI test runner](src/UITestRunner.pas) opens an example model, creates related tables, exports SQL, saves the model and exercises menus, buttons and dialogs. The command-line test uses a temporary settings profile. Running *Database → Run UI Tests* inside the application uses the current session and its settings.
 
 ```bash
-# Exits 0 on success, N on N failures; results in /tmp/UITestResults.log
 ./bin/DBDesignerFork --selftest
 # Headless
 xvfb-run -a ./bin/DBDesignerFork --selftest
 ```
 
-**A correct run reports 0 FAIL.** The PASS and SKIP counts depend on how many plugin executables are in `bin/`: on Windows 96 PASS, 73 SKIP with none and 95 PASS with one or more, where the SKIP count is 75 with one plugin and one more for each further plugin (78 with all four); a Linux build gives 93 PASS, 78 SKIP. The skips are the deliberately unsafe items (exit, save, open, print, database operations, browser links), separators, submenu parents and items that are disabled without a model. The self-test never opens a database connection and leaves the user's settings and `DBConn.ini` untouched.
+The command exits with the number of failed checks across all phases plus any startup errors. **Zero means success.** PASS and SKIP totals vary with the platform, installed plugins and enabled controls. The runner skips actions such as opening recent files, launching plugins or a browser, connecting to a database and exiting the application.
 
-On Windows, where `/tmp` usually does not exist, the log is written as `UITestResults.log` in the working directory and the SQL export and model save phases log "Invalid filename" without counting as failures.
+Both modes write `UITestResults.log`, `selftest_export.sql` and `selftest_saved_model.xml` to the system temporary directory by default.
 
 The self-test covers:
 - ✅ Application launch and UI rendering

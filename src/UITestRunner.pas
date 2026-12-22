@@ -45,6 +45,7 @@ uses EER, EERModel, EERExportSQLScript, OptionsModel, Options, Main,
 
 type
   TTestResult = (trPass, trFail, trSkip);
+  TTestCounts = array[TTestResult] of Integer;
 
   TTestEntry = record
     ComponentName: string;
@@ -75,6 +76,14 @@ begin
     TestLog.Add(Msg);
   WriteLn(Msg);
   Flush(Output); // stdout is block-buffered when redirected; keep it live for hang diagnosis
+end;
+
+procedure LogResult(var Counts: TTestCounts; Outcome: TTestResult; const Msg: string);
+const
+  Labels: array[TTestResult] of string = ('[PASS] ', '[FAIL] ', '[SKIP] ');
+begin
+  Inc(Counts[Outcome]);
+  Log(Labels[Outcome] + Msg);
 end;
 
 procedure LogSeparator;
@@ -316,34 +325,30 @@ begin
   end;
 end;
 
-procedure LogTestEntry(const Entry: TTestEntry);
+procedure LogTestEntry(var Counts: TTestCounts; const Entry: TTestEntry);
 var
+  Description: string;
   Lines: TStringList;
   I: Integer;
 begin
-  case Entry.Result of
-    trPass:
-      Log('[PASS] ' + Entry.ComponentName + ' (' + Entry.ComponentClass + ')');
-    trFail:
-    begin
-      Log('[FAIL] ' + Entry.ComponentName + ' (' + Entry.ComponentClass + ')');
-      Log('       Error: ' + Entry.ErrorMessage);
-      if Entry.StackTrace <> '' then
-      begin
-        Log('       Stack trace:');
-        Lines := TStringList.Create;
-        try
-          Lines.Text := Entry.StackTrace;
-          for I := 0 to Lines.Count - 1 do
-            Log('         ' + Lines[I]);
-        finally
-          Lines.Free;
-        end;
-      end;
+  Description := Entry.ComponentName + ' (' + Entry.ComponentClass + ')';
+  if Entry.Result = trSkip then
+    Description := Description + ' - ' + Entry.ErrorMessage;
+  LogResult(Counts, Entry.Result, Description);
+  if Entry.Result <> trFail then Exit;
+
+  Log('       Error: ' + Entry.ErrorMessage);
+  if Entry.StackTrace <> '' then
+  begin
+    Log('       Stack trace:');
+    Lines := TStringList.Create;
+    try
+      Lines.Text := Entry.StackTrace;
+      for I := 0 to Lines.Count - 1 do
+        Log('         ' + Lines[I]);
+    finally
+      Lines.Free;
     end;
-    trSkip:
-      Log('[SKIP] ' + Entry.ComponentName + ' (' + Entry.ComponentClass +
-          ') - ' + Entry.ErrorMessage);
   end;
 end;
 
@@ -428,7 +433,7 @@ begin
 end;
 
 { Phase 1: Open test file }
-procedure Phase1_OpenTestFile(AMainForm: TForm);
+procedure Phase1_OpenTestFile(AMainForm: TForm; var Counts: TTestCounts);
 var
   TestFile: string;
   NewForm: TEERForm;
@@ -440,7 +445,7 @@ begin
   TestFile := FindTestFile;
   if TestFile = '' then
   begin
-    Log('[SKIP] No test file found. Creating blank model instead.');
+    LogResult(Counts, trSkip, 'No test file found. Creating blank model instead.');
     try
       for I := 0 to AMainForm.ComponentCount - 1 do
         if (CompareText(AMainForm.Components[I].Name, 'NewMI') = 0) and
@@ -450,12 +455,12 @@ begin
           Application.ProcessMessages;
           Sleep(300);
           Application.ProcessMessages;
-          Log('[PASS] Created new blank model via NewMI.');
+          LogResult(Counts, trPass, 'Created new blank model via NewMI.');
           Break;
         end;
     except
       on E: Exception do
-        Log('[FAIL] Could not create new model: ' + E.Message);
+        LogResult(Counts, trFail, 'Could not create new model: ' + E.Message);
     end;
   end
   else
@@ -469,22 +474,76 @@ begin
       Application.ProcessMessages;
       Sleep(500);
       Application.ProcessMessages;
-      Log('[PASS] Opened test file: ' + TestFile);
+      LogResult(Counts, trPass, 'Opened test file: ' + TestFile);
     except
       on E: Exception do
-        Log('[FAIL] Could not open test file: ' + E.ClassName + ': ' + E.Message);
+        LogResult(Counts, trFail, 'Could not open test file: ' + E.ClassName + ': ' + E.Message);
     end;
   end;
   Log('');
 end;
 
 { Phase 2: Create tables and relationships }
-procedure Phase2_CreateTablesAndRelations(AMainForm: TForm);
+procedure Phase2_CreateTablesAndRelations(AMainForm: TForm; var Counts: TTestCounts);
 var
   Model: TEERModel;
   NewForm: TEERForm;
-  Tbl1, Tbl2, Tbl3: Pointer;
-  Rel: Pointer;
+  Customers, Orders, Items: TEERTable;
+
+  function CreateTable(X: Integer; const TableName, KeyName: string): TEERTable;
+  var
+    Key: TEERColumn;
+    IntegerType: TEERDatatype;
+  begin
+    try
+      IntegerType := Model.GetDataTypeByName('INTEGER');
+      if IntegerType = nil then
+        raise Exception.Create('INTEGER datatype unavailable');
+      Result := Model.NewTable(X, 80, True);
+      Result.ObjName := TableName;
+      Key := TEERColumn.Create(Result);
+      Result.Columns.Add(Key);
+      Key.Obj_id := DMMain.GetNextGlobalID;
+      Key.ColName := KeyName;
+      Key.idDatatype := IntegerType.id;
+      Key.PrimaryKey := True;
+      Key.NotNull := True;
+      Result.CheckPrimaryIndex;
+      Result.RefreshObj;
+      Application.ProcessMessages;
+      LogResult(Counts, trPass, 'Created table: ' + TableName);
+    except
+      on E: Exception do
+      begin
+        Result := nil;
+        LogResult(Counts, trFail, 'Could not create table ' + TableName + ': ' + E.Message);
+      end;
+    end;
+  end;
+
+  procedure CreateRelation(Kind: Integer; Parent, Child: TEERTable);
+  var
+    Rel: TEERRel;
+    FK: TEERColumn;
+    Description: string;
+  begin
+    Description := Parent.ObjName + ' -> ' + Child.ObjName;
+    try
+      Rel := Model.NewRelation(Kind, Parent, Child, True);
+      Model.CheckAllRelations;
+      if Rel.FKFields.Count <> 1 then
+        raise Exception.Create('Expected a single foreign key column');
+      FK := Child.GetColumnByName(Rel.FKFields.ValueFromIndex[0]);
+      if (FK = nil) or not FK.IsForeignKey or (FK.PrimaryKey <> (Kind = rk_1n)) then
+        raise Exception.Create('Invalid foreign key');
+      Application.ProcessMessages;
+      LogResult(Counts, trPass, 'Created relation: ' + Description);
+    except
+      on E: Exception do
+        LogResult(Counts, trFail, 'Could not create relation ' + Description + ': ' + E.Message);
+    end;
+  end;
+
 begin
   Log('--- Phase 2: Creating tables and relationships ---');
   Log('');
@@ -500,83 +559,21 @@ begin
   except
     on E: Exception do
     begin
-      Log('[FAIL] Could not create new model: ' + E.Message);
+      LogResult(Counts, trFail, 'Could not create new model: ' + E.Message);
       Log('');
       Exit;
     end;
   end;
 
-  Tbl1 := nil;
-  Tbl2 := nil;
-  Tbl3 := nil;
+  Customers := CreateTable(80, 'customers', 'customer_id');
+  if Customers = nil then Exit;
+  Orders := CreateTable(300, 'orders', 'order_id');
+  if Orders = nil then Exit;
+  Items := CreateTable(520, 'order_items', 'item_id');
+  if Items = nil then Exit;
 
-  // Table 1: customers
-  try
-    Tbl1 := Model.NewTable(80, 80, True);
-    TEERTable(Tbl1).ObjName := 'customers';
-    TEERTable(Tbl1).RefreshObj;
-    Application.ProcessMessages;
-    Log('[PASS] Created table: customers');
-  except
-    on E: Exception do
-    begin
-      Log('[FAIL] Could not create table customers: ' + E.Message);
-      Log('');
-      Exit;
-    end;
-  end;
-
-  // Table 2: orders
-  try
-    Tbl2 := Model.NewTable(300, 80, True);
-    TEERTable(Tbl2).ObjName := 'orders';
-    TEERTable(Tbl2).RefreshObj;
-    Application.ProcessMessages;
-    Log('[PASS] Created table: orders');
-  except
-    on E: Exception do
-    begin
-      Log('[FAIL] Could not create table orders: ' + E.Message);
-      Log('');
-      Exit;
-    end;
-  end;
-
-  // Table 3: order_items
-  try
-    Tbl3 := Model.NewTable(520, 80, True);
-    TEERTable(Tbl3).ObjName := 'order_items';
-    TEERTable(Tbl3).RefreshObj;
-    Application.ProcessMessages;
-    Log('[PASS] Created table: order_items');
-  except
-    on E: Exception do
-    begin
-      Log('[FAIL] Could not create table order_items: ' + E.Message);
-      Log('');
-      Exit;
-    end;
-  end;
-
-  // Relation: customers -> orders (1:n non-identifying, rk_1nNonId=2)
-  try
-    Rel := Model.NewRelation(2, Tbl1, Tbl2, True);
-    Application.ProcessMessages;
-    Log('[PASS] Created relation: customers -> orders (1:n non-identifying)');
-  except
-    on E: Exception do
-      Log('[FAIL] Could not create relation customers->orders: ' + E.Message);
-  end;
-
-  // Relation: orders -> order_items (1:n identifying, rk_1n=1)
-  try
-    Rel := Model.NewRelation(1, Tbl2, Tbl3, True);
-    Application.ProcessMessages;
-    Log('[PASS] Created relation: orders -> order_items (1:n identifying)');
-  except
-    on E: Exception do
-      Log('[FAIL] Could not create relation orders->order_items: ' + E.Message);
-  end;
+  CreateRelation(rk_1nNonId, Customers, Orders);
+  CreateRelation(rk_1n, Orders, Items);
 
   Application.ProcessMessages;
   Sleep(300);
@@ -585,7 +582,7 @@ begin
 end;
 
 { Phase 3: Open and close modal dialogs }
-procedure Phase3_OpenModalDialogs(AMainForm: TForm);
+procedure Phase3_OpenModalDialogs(AMainForm: TForm; var Counts: TTestCounts);
 var
   Model: TEERModel;
   OptFrm: TOptionsForm;
@@ -606,10 +603,10 @@ begin
       OptFrm.Free;
     end;
     Application.ProcessMessages;
-    Log('[PASS] DBDesigner Options dialog opened and closed.');
+    LogResult(Counts, trPass, 'DBDesigner Options dialog opened and closed.');
   except
     on E: Exception do
-      Log('[FAIL] DBDesigner Options: ' + E.ClassName + ': ' + E.Message);
+      LogResult(Counts, trFail, 'DBDesigner Options: ' + E.ClassName + ': ' + E.Message);
   end;
 
   // Model Options
@@ -627,14 +624,14 @@ begin
         OptModelFrm.Free;
       end;
       Application.ProcessMessages;
-      Log('[PASS] Model Options dialog opened and closed.');
+      LogResult(Counts, trPass, 'Model Options dialog opened and closed.');
     except
       on E: Exception do
-        Log('[FAIL] Model Options: ' + E.ClassName + ': ' + E.Message);
+        LogResult(Counts, trFail, 'Model Options: ' + E.ClassName + ': ' + E.Message);
     end;
   end
   else
-    Log('[SKIP] Model Options - no active model');
+    LogResult(Counts, trSkip, 'Model Options - no active model');
 
   // SQL Create Script
   Model := GetCurrentModel(AMainForm);
@@ -651,26 +648,26 @@ begin
         SQLFrm.Free;
       end;
       Application.ProcessMessages;
-      Log('[PASS] SQL Create Script dialog opened and closed.');
+      LogResult(Counts, trPass, 'SQL Create Script dialog opened and closed.');
     except
       on E: Exception do
-        Log('[FAIL] SQL Create Script: ' + E.ClassName + ': ' + E.Message);
+        LogResult(Counts, trFail, 'SQL Create Script: ' + E.ClassName + ': ' + E.Message);
     end;
   end
   else
-    Log('[SKIP] SQL Create Script - no active model');
+    LogResult(Counts, trSkip, 'SQL Create Script - no active model');
 
   Application.ProcessMessages;
   Log('');
 end;
 
 { Phase 4: Export SQL create script to file }
-procedure Phase4_ExportSQL(AMainForm: TForm; const LogDir: string);
+procedure Phase4_ExportSQL(AMainForm: TForm; var Counts: TTestCounts; const LogDir: string);
 var
   Model: TEERModel;
   Frm: TEERExportSQLScriptFrom;
-  SQL, SQLFile: string;
-  F: TextFile;
+  SQLFile: string;
+  SelectedOnly, Exported: Boolean;
 begin
   Log('--- Phase 4: Exporting SQL create script to file ---');
   Log('');
@@ -678,50 +675,40 @@ begin
   Model := GetCurrentModel(AMainForm);
   if Model = nil then
   begin
-    Log('[SKIP] No active model for SQL export.');
+    LogResult(Counts, trSkip, 'No active model for SQL export.');
     Log('');
     Exit;
   end;
 
   SQLFile := LogDir + 'selftest_export.sql';
-  Frm := TEERExportSQLScriptFrom.Create(AMainForm);
   try
-    Frm.SetModel(Model, 0);
+    Frm := TEERExportSQLScriptFrom.Create(AMainForm);
     try
-      SQL := Frm.GetSQLScript;
-    except
-      on E: Exception do
-      begin
-        Log('[FAIL] GetSQLScript raised: ' + E.ClassName + ': ' + E.Message);
-        Log('');
-        Exit;
-      end;
-    end;
-
-    if SQL = '' then
-      Log('[WARN] SQL script is empty (model may have no tables).')
-    else
-    begin
+      Frm.SetModel(Model, 0);
+      // The fixture uses all tables. The form saves this setting on destruction.
+      SelectedOnly := Frm.ExportSelTablesCBox.Checked;
       try
-        AssignFile(F, SQLFile);
-        Rewrite(F);
-        Write(F, SQL);
-        CloseFile(F);
-        Log('[PASS] SQL script exported to: ' + SQLFile);
-        Log('  SQL length: ' + IntToStr(Length(SQL)) + ' characters');
-      except
-        on E: Exception do
-          Log('[FAIL] Could not write SQL file: ' + E.ClassName + ': ' + E.Message);
+        Frm.ExportSelTablesCBox.Checked := False;
+        Exported := Frm.SaveSQLScript(SQLFile);
+      finally
+        Frm.ExportSelTablesCBox.Checked := SelectedOnly;
       end;
+    finally
+      Frm.Free;
     end;
-  finally
-    Frm.Free;
+    if Exported then
+      LogResult(Counts, trPass, 'SQL script exported to: ' + SQLFile)
+    else
+      LogResult(Counts, trFail, 'SQL script is empty.');
+  except
+    on E: Exception do
+      LogResult(Counts, trFail, 'Could not export SQL: ' + E.ClassName + ': ' + E.Message);
   end;
   Log('');
 end;
 
 { Phase 5: Save model to a new file }
-procedure Phase5_SaveModel(AMainForm: TForm; const LogDir: string);
+procedure Phase5_SaveModel(AMainForm: TForm; var Counts: TTestCounts; const LogDir: string);
 var
   Model: TEERModel;
   SaveFile: string;
@@ -734,7 +721,7 @@ begin
   Model := GetCurrentModel(AMainForm);
   if Model = nil then
   begin
-    Log('[SKIP] No active model to save.');
+    LogResult(Counts, trSkip, 'No active model to save.');
     Log('');
     Exit;
   end;
@@ -742,33 +729,22 @@ begin
   SaveFile := LogDir + 'selftest_saved_model.xml';
   try
     Model.SaveToFile(SaveFile);
-    Log('[PASS] Model saved to: ' + SaveFile);
+    if FindFirst(SaveFile, faAnyFile, SR) <> 0 then
+      raise Exception.Create('Saved file does not exist after SaveToFile call.');
+    FSize := SR.Size;
+    FindClose(SR);
+    if FSize <= 100 then
+      raise Exception.Create('Saved file seems too small.');
+    LogResult(Counts, trPass, 'Model saved to: ' + SaveFile + ' (' + IntToStr(FSize) + ' bytes)');
   except
     on E: Exception do
-      Log('[FAIL] Could not save model: ' + E.ClassName + ': ' + E.Message);
+      LogResult(Counts, trFail, 'Could not save model: ' + E.ClassName + ': ' + E.Message);
   end;
-
-  if FileExists(SaveFile) then
-  begin
-    if FindFirst(SaveFile, faAnyFile, SR) = 0 then
-    begin
-      FSize := SR.Size;
-      FindClose(SR);
-      Log('  Saved file size: ' + IntToStr(FSize) + ' bytes');
-      if FSize > 100 then
-        Log('[PASS] Saved file is non-trivial.')
-      else
-        Log('[WARN] Saved file seems too small.');
-    end;
-  end
-  else
-    Log('[FAIL] Saved file does not exist after SaveToFile call.');
-
   Log('');
 end;
 
 { Phase 6: Test all menu items }
-procedure Phase6_TestMenuItems(AMainForm: TForm; var PassCount, FailCount, SkipCount: Integer; const LogFile: string);
+procedure Phase6_TestMenuItems(AMainForm: TForm; var Counts: TTestCounts; const LogFile: string);
 var
   I, J: Integer;
   Entry: TTestEntry;
@@ -812,12 +788,7 @@ begin
       end;
 
       Entry := TestMenuItem(TMenuItem(MenuItems[I]), AMainForm.Name);
-      LogTestEntry(Entry);
-      case Entry.Result of
-        trPass: Inc(PassCount);
-        trFail: Inc(FailCount);
-        trSkip: Inc(SkipCount);
-      end;
+      LogTestEntry(Counts, Entry);
       Application.ProcessMessages;
       FlushLog(LogFile);
     end;
@@ -828,7 +799,7 @@ begin
 end;
 
 { Phase 7: Test buttons on MainForm and visible forms }
-procedure Phase7_TestButtons(AMainForm: TForm; var PassCount, FailCount, SkipCount: Integer; const LogFile: string);
+procedure Phase7_TestButtons(AMainForm: TForm; var Counts: TTestCounts; const LogFile: string);
 var
   I, J: Integer;
   Entry: TTestEntry;
@@ -848,12 +819,7 @@ begin
       Log('  [TRYING] button: ' + AMainForm.Name + '.' + Component.Name);
       FlushLog(LogFile);
       Entry := TestButton(TControl(Component), AMainForm.Name);
-      LogTestEntry(Entry);
-      case Entry.Result of
-        trPass: Inc(PassCount);
-        trFail: Inc(FailCount);
-        trSkip: Inc(SkipCount);
-      end;
+      LogTestEntry(Counts, Entry);
       Application.ProcessMessages;
       FlushLog(LogFile);
     end;
@@ -888,12 +854,7 @@ begin
           Log('  [TRYING] button: ' + AForm.Name + '.' + TComponent(ButtonList[J]).Name);
           FlushLog(LogFile);
           Entry := TestButton(TControl(ButtonList[J]), AForm.Name);
-          LogTestEntry(Entry);
-          case Entry.Result of
-            trPass: Inc(PassCount);
-            trFail: Inc(FailCount);
-            trSkip: Inc(SkipCount);
-          end;
+          LogTestEntry(Counts, Entry);
           Application.ProcessMessages;
           FlushLog(LogFile);
         end;
@@ -908,7 +869,7 @@ begin
 end;
 
 { Phase 8: Additional editor dialog and button tests }
-procedure Phase8_AdditionalEditors(AMainForm: TForm; var PassCount, FailCount, SkipCount: Integer);
+procedure Phase8_AdditionalEditors(AMainForm: TForm; var Counts: TTestCounts);
 var
   Model: TEERModel;
   ImgFrm: TEditorImageForm;
@@ -940,20 +901,17 @@ begin
         ImgFrm.Free;
       end;
       Application.ProcessMessages;
-      Log('[PASS] Image Editor dialog opened and closed.');
-      Inc(PassCount);
+      LogResult(Counts, trPass, 'Image Editor dialog opened and closed.');
     except
       on E: Exception do
       begin
-        Log('[FAIL] Image Editor: ' + E.ClassName + ': ' + E.Message);
-        Inc(FailCount);
+        LogResult(Counts, trFail, 'Image Editor: ' + E.ClassName + ': ' + E.Message);
       end;
     end;
   end
   else
   begin
-    Log('[SKIP] Image Editor - no active model');
-    Inc(SkipCount);
+    LogResult(Counts, trSkip, 'Image Editor - no active model');
   end;
 
   // 8.2 - TZoomSelForm
@@ -968,13 +926,11 @@ begin
       ZoomFrm.Free;
     end;
     Application.ProcessMessages;
-    Log('[PASS] Zoom Selection dialog opened and closed.');
-    Inc(PassCount);
+    LogResult(Counts, trPass, 'Zoom Selection dialog opened and closed.');
   except
     on E: Exception do
     begin
-      Log('[FAIL] Zoom Selection: ' + E.ClassName + ': ' + E.Message);
-      Inc(FailCount);
+      LogResult(Counts, trFail, 'Zoom Selection: ' + E.ClassName + ': ' + E.Message);
     end;
   end;
 
@@ -992,20 +948,17 @@ begin
         ReplaceFrm.Free;
       end;
       Application.ProcessMessages;
-      Log('[PASS] DataTypes Replace dialog opened and closed.');
-      Inc(PassCount);
+      LogResult(Counts, trPass, 'DataTypes Replace dialog opened and closed.');
     except
       on E: Exception do
       begin
-        Log('[FAIL] DataTypes Replace: ' + E.ClassName + ': ' + E.Message);
-        Inc(FailCount);
+        LogResult(Counts, trFail, 'DataTypes Replace: ' + E.ClassName + ': ' + E.Message);
       end;
     end;
   end
   else
   begin
-    Log('[SKIP] DataTypes Replace - no active model');
-    Inc(SkipCount);
+    LogResult(Counts, trSkip, 'DataTypes Replace - no active model');
   end;
 
   // 8.4 - TEERPageSetupForm
@@ -1022,20 +975,17 @@ begin
         PageFrm.Free;
       end;
       Application.ProcessMessages;
-      Log('[PASS] Page Setup dialog opened and closed.');
-      Inc(PassCount);
+      LogResult(Counts, trPass, 'Page Setup dialog opened and closed.');
     except
       on E: Exception do
       begin
-        Log('[FAIL] Page Setup: ' + E.ClassName + ': ' + E.Message);
-        Inc(FailCount);
+        LogResult(Counts, trFail, 'Page Setup: ' + E.ClassName + ': ' + E.Message);
       end;
     end;
   end
   else
   begin
-    Log('[SKIP] Page Setup - no active model');
-    Inc(SkipCount);
+    LogResult(Counts, trSkip, 'Page Setup - no active model');
   end;
 
   // 8.5 - SnapToGridBtn via OnMouseUp (it has no OnClick handler)
@@ -1061,26 +1011,22 @@ begin
         // Toggle back to original state
         SnapBtn.OnMouseUp(SnapBtn, mbLeft, [], 5, 5);
         Application.ProcessMessages;
-        Log('[PASS] SnapToGridBtn.OnMouseUp invoked successfully.');
-        Inc(PassCount);
+        LogResult(Counts, trPass, 'SnapToGridBtn.OnMouseUp invoked successfully.');
       end
       else
       begin
-        Log('[SKIP] SnapToGridBtn has no OnMouseUp handler.');
-        Inc(SkipCount);
+        LogResult(Counts, trSkip, 'SnapToGridBtn has no OnMouseUp handler.');
       end;
     except
       on E: Exception do
       begin
-        Log('[FAIL] SnapToGridBtn: ' + E.ClassName + ': ' + E.Message);
-        Inc(FailCount);
+        LogResult(Counts, trFail, 'SnapToGridBtn: ' + E.ClassName + ': ' + E.Message);
       end;
     end;
   end
   else
   begin
-    Log('[SKIP] SnapToGridBtn not found.');
-    Inc(SkipCount);
+    LogResult(Counts, trSkip, 'SnapToGridBtn not found.');
   end;
 
   Application.ProcessMessages;
@@ -1255,24 +1201,22 @@ end;
 function RunUITests(AMainForm: TForm; const LogFileName: string): Integer;
 var
   ActualLogFile, LogDir: string;
-  PassCount, FailCount, SkipCount: Integer;
+  Counts: TTestCounts;
   StartTime: TDateTime;
 begin
   if LogFileName = '' then
-    ActualLogFile := '/tmp/UITestResults.log'
+    ActualLogFile := GetTempDir(False) + 'UITestResults.log'
   else
     ActualLogFile := LogFileName;
 
   LogDir := ExtractFilePath(ActualLogFile);
   if LogDir = '' then
-    LogDir := '/tmp/';
+    LogDir := GetTempDir(False);
 
   LastCreatedEERForm := nil;
   TestLog := TStringList.Create;
   try
-    PassCount := 0;
-    FailCount := 0;
-    SkipCount := 0;
+    Counts := Default(TTestCounts);
     StartTime := Now;
 
     LogSeparator;
@@ -1285,44 +1229,44 @@ begin
     Phase0_CloseStartupDialogs(AMainForm);
     FlushLog(ActualLogFile);
 
-    Phase1_OpenTestFile(AMainForm);
+    Phase1_OpenTestFile(AMainForm, Counts);
     FlushLog(ActualLogFile);
 
-    Phase2_CreateTablesAndRelations(AMainForm);
+    Phase2_CreateTablesAndRelations(AMainForm, Counts);
     FlushLog(ActualLogFile);
 
-    Phase3_OpenModalDialogs(AMainForm);
+    Phase3_OpenModalDialogs(AMainForm, Counts);
     FlushLog(ActualLogFile);
 
-    Phase4_ExportSQL(AMainForm, LogDir);
+    Phase4_ExportSQL(AMainForm, Counts, LogDir);
     FlushLog(ActualLogFile);
 
-    Phase5_SaveModel(AMainForm, LogDir);
+    Phase5_SaveModel(AMainForm, Counts, LogDir);
     FlushLog(ActualLogFile);
 
-    Phase6_TestMenuItems(AMainForm, PassCount, FailCount, SkipCount, ActualLogFile);
+    Phase6_TestMenuItems(AMainForm, Counts, ActualLogFile);
     FlushLog(ActualLogFile);
 
-    Phase7_TestButtons(AMainForm, PassCount, FailCount, SkipCount, ActualLogFile);
+    Phase7_TestButtons(AMainForm, Counts, ActualLogFile);
     FlushLog(ActualLogFile);
 
-    Phase8_AdditionalEditors(AMainForm, PassCount, FailCount, SkipCount);
+    Phase8_AdditionalEditors(AMainForm, Counts);
     FlushLog(ActualLogFile);
     // Summary
     LogSeparator;
     Log('TEST SUMMARY');
     LogSeparator;
-    Log('Total tests: ' + IntToStr(PassCount + FailCount + SkipCount));
-    Log('  PASS: ' + IntToStr(PassCount));
-    Log('  FAIL: ' + IntToStr(FailCount));
-    Log('  SKIP: ' + IntToStr(SkipCount));
+    Log('Total tests: ' + IntToStr(Counts[trPass] + Counts[trFail] + Counts[trSkip]));
+    Log('  PASS: ' + IntToStr(Counts[trPass]));
+    Log('  FAIL: ' + IntToStr(Counts[trFail]));
+    Log('  SKIP: ' + IntToStr(Counts[trSkip]));
     Log('');
     Log('Finished: ' + DateTimeToStr(Now));
     Log('Duration: ' + FormatDateTime('nn:ss.zzz', Now - StartTime));
     Log('Log file: ' + ActualLogFile);
     LogSeparator;
 
-    Result := FailCount;
+    Result := Counts[trFail];
 
     try
       TestLog.SaveToFile(ActualLogFile);
