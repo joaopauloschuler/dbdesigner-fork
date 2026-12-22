@@ -120,6 +120,7 @@ type
     PasteMI: TMenuItem;
     DeleteMI: TMenuItem;
     SelectAllMI: TMenuItem;
+    FindInModelMI: TMenuItem;
     WindowsMI: TMenuItem;
     ToolsMI: TMenuItem;
     DBModelMI: TMenuItem;
@@ -335,6 +336,7 @@ type
     procedure DisplayPageGridMIClick(Sender: TObject);
     procedure PrintMIClick(Sender: TObject);
     procedure SelectAllMIClick(Sender: TObject);
+    procedure FindInModelMIClick(Sender: TObject);
     procedure ActivateEERMIOnShow(Sender: TObject);
     procedure SQLCreateScriptMIClick(Sender: TObject);
     procedure ReverseEngineeringMIClick(Sender: TObject);
@@ -463,6 +465,7 @@ type
     procedure SelfTestIdleHandler(Sender: TObject; var Done: Boolean);
     procedure RunSelfTestNow;
     function TextEditControlHasFocus: Boolean;
+    function CanFindInModel: Boolean;
     procedure RefreshEditMenuItems(QueryClipboard: Boolean);
   public
     { Public declarations }
@@ -498,7 +501,7 @@ uses MainDM, ZoomSel, IniFiles,
   EERDM, EditorTable, EditorRelation, EditorRegion, EditorNote,
   EditorImage, GUIDM, DBDM, EditorQuery, EditorQueryDragTarget,
   Tips, EERPlaceModel, DBEERDM, EERExportImportDM, Math,
-  UITestRunner;
+  FindInModel, UITestRunner;
 
 procedure TMainForm.AppException(Sender: TObject; E: Exception);
 const
@@ -1044,6 +1047,33 @@ begin
   end;
 end;
 
+function TMainForm.CanFindInModel: Boolean;
+begin
+  Result:=(FActiveEERForm is TEERForm) and (DMEER.WorkMode=wmDesign) and
+    (Application.ModalLevel=0) and not TextEditControlHasFocus;
+end;
+
+procedure TMainForm.FindInModelMIClick(Sender: TObject);
+var
+  Diagram: TEERForm;
+  Dialog: TFindInModelForm;
+  Target: TEERObj;
+begin
+  if not CanFindInModel then Exit;
+  Diagram:=TEERForm(FActiveEERForm);
+  Dialog:=TFindInModelForm.Create(Self);
+  try
+    Target:=Dialog.Execute(Diagram.EERModel);
+    if Assigned(Target) and (Diagram=FActiveEERForm) then
+    begin
+      Diagram.RevealObject(Target);
+      DMGUI.SetStatusCaption(Dialog.Results.GetSelectedText);
+    end;
+  finally
+    Dialog.Free;
+  end;
+end;
+
 //CLX refreshed the Edit menu items through their OnShow events (UndoMIShow,
 //DeleteMIShow, PasteMIShow, ActivateEERMIOnShow in Main.xfm); the LCL
 //TMenuItem has no OnShow, so this is called from EditMI.OnClick (fires when
@@ -1081,6 +1111,7 @@ begin
   CutMI.Enabled:=HasSel and Not(InEdit);
   DeleteMI.Enabled:=HasSel and Not(InEdit);
   SelectAllMI.Enabled:=ModelActive and Not(InEdit);
+  FindInModelMI.Enabled:=CanFindInModel;
   CenterModelMI.Enabled:=ModelActive;
 
   PasteMI.Enabled:=ModelActive and Not(InEdit);
@@ -1097,9 +1128,9 @@ procedure TMainForm.FormShortCut(var Msg: TLMKey; var Handled: Boolean);
 begin
   Handled:=False;
 
-  //Only the Edit menu shortcuts (Ctrl+Z/Y/C/X/V/A) need the refresh
+  //Only the Edit menu shortcuts (Ctrl+Z/Y/C/X/V/A/F) need the refresh
   if(KeyDataToShiftState(Msg.KeyData)*[ssShift, ssCtrl, ssAlt]=[ssCtrl])then
-    if(Msg.CharCode in [Ord('A'), Ord('C'), Ord('V'), Ord('X'), Ord('Y'), Ord('Z')])then
+    if(Msg.CharCode in [Ord('A'), Ord('C'), Ord('F'), Ord('V'), Ord('X'), Ord('Y'), Ord('Z')])then
       RefreshEditMenuItems(False);
 end;
 
@@ -3607,6 +3638,9 @@ var
   Event: QKeyEventH;
   Handled: Boolean;
 begin
+  // Keep diagram shortcuts (including Space, Ctrl+Tab and Ctrl+Del) out of the search dialog.
+  if Screen.ActiveCustomForm is TFindInModelForm then Exit;
+
   Event := QKeyEvent_create(QEventType_KeyPress, Key, ShiftStateToButtonState(Shift));
   try
     Handled := False;

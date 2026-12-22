@@ -3233,6 +3233,13 @@ object MainForm: TMainForm
         Caption = '-'
         GroupIndex = 1
       end
+      object FindInModelMI: TMenuItem
+        Caption = 'Find in Model...'
+        Enabled = False
+        GroupIndex = 1
+        ShortCut = 16454
+        OnClick = FindInModelMIClick
+      end
       object CenterModelMI: TMenuItem
         Caption = 'Center Model'
         Enabled = False

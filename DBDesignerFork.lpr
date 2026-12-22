@@ -24,6 +24,7 @@ uses
   MainDM in 'src/MainDM.pas' {DMMain: TDataModule},
   Splash in 'src/Splash.pas' {SplashForm},
   EER in 'src/EER.pas' {EERForm},
+  FindInModel in 'src/FindInModel.pas' {FindInModelForm},
   PaletteTools in 'src/PaletteTools.pas' {PaletteToolsForm},
   EERModel in 'src/EERModel.pas',
   ZoomSel in 'src/ZoomSel.pas' {ZoomSelForm},

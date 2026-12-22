@@ -1,0 +1,62 @@
+object FindInModelForm: TFindInModelForm
+  ActiveControl = SearchEdit
+  BorderIcons = [biSystemMenu]
+  Caption = 'Find in Model'
+  ClientHeight = 356
+  ClientWidth = 500
+  Constraints.MinHeight = 220
+  Constraints.MinWidth = 360
+  KeyPreview = True
+  Position = poMainFormCenter
+  OnKeyDown = FormKeyDown
+  object SearchLabel: TLabel
+    Left = 12
+    Top = 12
+    Caption = '&Table, column or relationship'
+    FocusControl = SearchEdit
+  end
+  object SearchEdit: TEdit
+    Left = 12
+    Top = 36
+    Width = 476
+    Anchors = [akTop, akLeft, akRight]
+    TabOrder = 0
+    OnChange = SearchEditChange
+  end
+  object Results: TListBox
+    Left = 12
+    Top = 72
+    Height = 230
+    Width = 476
+    Anchors = [akTop, akLeft, akRight, akBottom]
+    TabOrder = 1
+    OnDblClick = ResultsDblClick
+  end
+  object MatchCount: TLabel
+    Left = 12
+    Top = 320
+    Anchors = [akLeft, akBottom]
+  end
+  object ShowButton: TButton
+    Left = 268
+    Top = 314
+    Height = 30
+    Width = 116
+    Anchors = [akRight, akBottom]
+    Caption = '&Show in Model'
+    Default = True
+    ModalResult = 1
+    TabOrder = 2
+  end
+  object CancelButton: TButton
+    Left = 392
+    Top = 314
+    Height = 30
+    Width = 96
+    Anchors = [akRight, akBottom]
+    Cancel = True
+    Caption = 'Cancel'
+    ModalResult = 2
+    TabOrder = 3
+  end
+end

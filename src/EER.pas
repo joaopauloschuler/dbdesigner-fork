@@ -78,6 +78,7 @@ type
     ScrollBox: TScrollBox;
     EERModel: TEERModel;
     theFormMenuItem: TMenuItem;
+    procedure RevealObject(Target: TEERObj);
   end;
 
 
@@ -277,6 +278,25 @@ begin
       DMEER.RefreshNavPalette;
     end;
   end;
+end;
+
+procedure TEERForm.RevealObject(Target: TEERObj);
+var FocusArea: TControl;
+begin
+  EERModel.DeSelectAllObjs(Target);
+  Target.SetSelected(True);
+
+  // Paint box bounds already include zoom. A relationship has several boxes.
+  FocusArea:=Target;
+  if Target is TEERRel then
+    if TEERRel(Target).Splitted then
+      FocusArea:=TEERRel(Target).RelStartInterval
+    else
+      FocusArea:=TEERRel(Target).RelMiddle;
+
+  ScrollBox.HorzScrollBar.Position:=FocusArea.Left+(FocusArea.Width-ScrollBox.ClientWidth) div 2;
+  ScrollBox.VertScrollBar.Position:=FocusArea.Top+(FocusArea.Height-ScrollBox.ClientHeight) div 2;
+  EERModel.Invalidate;
 end;
 
 procedure TEERForm.SelectAllMIClick(Sender: TObject);
