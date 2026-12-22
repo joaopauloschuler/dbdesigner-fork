@@ -103,6 +103,10 @@ begin
   Application.Initialize;
   Application.Title := 'DBDesigner Fork';
 
+  // The font is the first settings read, before the GUI checks INI versions.
+  if HasSelfTestParam then
+    UseTemporarySettings;
+
   //Initialize Application Font
   LoadApplicationFont;
 

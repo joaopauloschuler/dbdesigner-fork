@@ -53,8 +53,55 @@ procedure LoadApplicationFont;
 function GetSpecialFolder(Folder: Integer): String;
 {$ENDIF}
 function GetGlobalSettingsPath: string;
+procedure UseTemporarySettings;
+function GetIniDiscardPath: string;
 
 implementation
+
+uses Classes, FileUtil;
+
+type
+  TTemporarySettings = class(TComponent)
+  public
+    Path: string;
+    destructor Destroy; override;
+  end;
+
+var
+  TemporarySettings: TTemporarySettings;
+
+procedure UseTemporarySettings;
+var
+  ID: TGUID;
+  Dir: string;
+begin
+  if Assigned(TemporarySettings) then Exit;
+  if CreateGUID(ID) <> 0 then
+    raise EInOutError.Create('Cannot generate a temporary settings directory name');
+  Dir := ExpandFileName(GetTempDir(False) + 'DBDesignerFork-' + GUIDToString(ID));
+  if not CreateDir(Dir) then
+    raise EInOutError.CreateFmt('Cannot create temporary settings directory %s', [Dir]);
+
+  // Created before the main form, so it outlives the forms' shutdown writes.
+  TemporarySettings := TTemporarySettings.Create(Application);
+  TemporarySettings.Path := Dir + PathDelim;
+end;
+
+destructor TTemporarySettings.Destroy;
+begin
+  TemporarySettings := nil;
+  if Path <> '' then
+    DeleteDirectory(Path, False);
+  inherited Destroy;
+end;
+
+function GetIniDiscardPath: string;
+begin
+  if Assigned(TemporarySettings) then
+    Result := TemporarySettings.Path
+  else
+    Result := IncludeTrailingPathDelimiter(GetTempDir(False));
+end;
 
 {$IFDEF MSWINDOWS}
 //CSIDL_COOKIES              Cookies
@@ -103,6 +150,9 @@ var SettingsPath: string;
   disablePersonalSettings: Boolean;
 {$ENDIF}
 begin
+  if Assigned(TemporarySettings) then
+    Exit(TemporarySettings.Path);
+
 {$IFDEF MSWINDOWS}
   SettingsPath:=GetSpecialFolder(CSIDL_APPDATA)+PathDelim+'DBDesigner4'+PathDelim;
 

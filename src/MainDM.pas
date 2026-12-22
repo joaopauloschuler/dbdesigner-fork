@@ -2418,7 +2418,7 @@ end;
 procedure UpdateIniFile(theIni: TMemIniFile);
 begin
   if SettingsReadOnly then
-    theIni.Rename(IncludeTrailingPathDelimiter(GetTempDir(False))+
+    theIni.Rename(GetIniDiscardPath+
       'DBDesignerFork_selftest_discard.ini', False);
   theIni.UpdateFile;
 end;

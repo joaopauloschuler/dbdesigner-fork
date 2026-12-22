@@ -2021,7 +2021,7 @@ begin
   //Reopen last file when no para was specified
   if(FActiveEERForm=nil)then
   begin
-    if(DMGUI.ReopenLastFile)and(DMGUI.GetRecentFileCount>0)then
+    if not HasSelfTestParam and DMGUI.ReopenLastFile and (DMGUI.GetRecentFileCount>0) then
       OpenFile(DMGUI.GetRecentFileName(0), False)
     else
     begin

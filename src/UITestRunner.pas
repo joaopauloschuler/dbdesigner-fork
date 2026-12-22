@@ -219,7 +219,9 @@ begin
   Result.ErrorMessage := '';
   Result.StackTrace := '';
 
-  if IsUnsafe(Item.Name) then
+  // Help launches a browser. Open Recent loads files from the user's session.
+  if IsUnsafe(Item.Name) or (Item.Parent = MainForm.HelpMI) or
+     (Item.Parent = MainForm.OpenRecentMI) then
   begin
     Result.Result := trSkip;
     Result.ErrorMessage := 'In unsafe/skip list';
@@ -798,8 +800,7 @@ begin
       FlushLog(LogFile);
 
       // Schedule auto-close for menu items that open modal dialogs
-      if (CompareText(ItemName, 'AboutMI') = 0) or
-         (CompareText(ItemName, 'EERModelOptionsMI') = 0) or
+      if (CompareText(ItemName, 'EERModelOptionsMI') = 0) or
          (CompareText(ItemName, 'DBDesignerOptionsMI') = 0) or
          (CompareText(ItemName, 'PageSetupMI') = 0) or
          (CompareText(ItemName, 'SQLCreateScriptMI') = 0) or
