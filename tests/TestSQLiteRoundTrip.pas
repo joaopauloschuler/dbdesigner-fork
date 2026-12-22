@@ -154,6 +154,81 @@ begin
   end;
 end;
 
+procedure TestSelfReference(const Target: string);
+var
+  ParentForm: TForm;
+  Model: TEERModel;
+  Table: TEERTable;
+  Relation: TEERRel;
+begin
+  WriteLn('Testing self-reference with REFERENCES node', Target);
+  DMDB.SQLConn.ExecuteDirect('CREATE TABLE node(id INTEGER PRIMARY KEY, ' +
+    'parent_id INTEGER REFERENCES node' + Target + ' ON UPDATE CASCADE ON DELETE SET NULL, ' +
+    'code INTEGER UNIQUE, parent_code INTEGER REFERENCES node(code))');
+  ParentForm := TForm.Create(nil);
+  try
+    Model := ImportTables(ParentForm, 'node');
+    Table := TEERTable(Model.GetEERObjectByName(EERTable, 'node'));
+    Check(Table <> nil, 'Missing node table');
+    Check((Table.RelStart.Count = 1) and (Table.RelEnd.Count = 1),
+      'Expected only the primary key self-reference');
+    Relation := TEERRel(Table.RelEnd[0]);
+    Check((Relation.SrcTbl = Table) and (Relation.DestTbl = Table) and
+      (Relation.FKFields.CommaText = 'id=parent_id'), 'Wrong node self-reference');
+    Check((Table.Columns.Count = 4) and
+      TEERColumn(Table.GetColumnByName('parent_id')).IsForeignKey and
+      not TEERColumn(Table.GetColumnByName('parent_code')).IsForeignKey,
+      'Import changed node columns or marked a skipped foreign key');
+
+    DMDB.SQLConn.ExecuteDirect('DROP TABLE node');
+    ExecuteScript(SQLiteDDL(Table));
+    DMDB.OutputQry.SQL.Text :=
+      'SELECT (SELECT group_concat(name) FROM (SELECT name FROM pragma_table_info(''node'') ORDER BY cid)), ' +
+      '(SELECT COUNT(*) FROM pragma_foreign_key_list(''node'')), ' +
+      '(SELECT COUNT(*) FROM pragma_foreign_key_list(''node'') WHERE "table" = ''node'' ' +
+      'AND "from" = ''parent_id'' AND "to" = ''id'' ' +
+      'AND on_update = ''CASCADE'' AND on_delete = ''SET NULL'')';
+    DMDB.OutputQry.Open;
+    try
+      Check(DMDB.OutputQry.Fields[0].AsString = 'id,parent_id,code,parent_code',
+        'Export changed node columns');
+      Check((DMDB.OutputQry.Fields[1].AsInteger = 1) and
+        (DMDB.OutputQry.Fields[2].AsInteger = 1), 'Wrong exported self-reference or actions');
+    finally
+      DMDB.OutputQry.Close;
+    end;
+    DMDB.SQLConn.ExecuteDirect('DROP TABLE node');
+  finally
+    ParentForm.Free;
+  end;
+end;
+
+procedure TestCompositeSelfReference;
+var
+  ParentForm: TForm;
+  Model: TEERModel;
+  Table: TEERTable;
+begin
+  WriteLn('Testing complete, overlapping and partial self-references');
+  DMDB.SQLConn.ExecuteDirect('CREATE TABLE node(id INTEGER UNIQUE, scope INTEGER, ' +
+    'parent_scope INTEGER, parent_id INTEGER, PRIMARY KEY(scope,id), ' +
+    'FOREIGN KEY(parent_scope,parent_id) REFERENCES node, ' +
+    'FOREIGN KEY(scope,parent_id) REFERENCES node(scope,id), ' +
+    'FOREIGN KEY(parent_id) REFERENCES node(id))');
+  ParentForm := TForm.Create(nil);
+  try
+    Model := ImportTables(ParentForm, 'node');
+    Table := TEERTable(Model.GetEERObjectByName(EERTable, 'node'));
+    Check((Table <> nil) and (Table.Columns.Count = 4) and (Table.RelEnd.Count = 1),
+      'Expected one safe composite self-reference and no extra columns');
+    Check(TEERRel(Table.RelEnd[0]).FKFields.CommaText = 'scope=parent_scope,id=parent_id',
+      'Wrong composite self-reference');
+    DMDB.SQLConn.ExecuteDirect('DROP TABLE node');
+  finally
+    ParentForm.Free;
+  end;
+end;
+
 procedure CheckInserts(const Source, Inserts: string);
 begin
   WriteLn('Testing ', Source);
@@ -580,6 +655,9 @@ begin
     TestCompositeForeignKey('(a,b,c)', '', 'a=x,b=y,c=z', '(1,2,3)');
     TestCompositeForeignKey('(c,a,b)', '', 'c=x,a=y,b=z', '(3,1,2)');
     TestCompositeForeignKey('(c,a,b)', '(b,c,a)', 'b=x,c=y,a=z', '(2,3,1)');
+    TestSelfReference('(id)');
+    TestSelfReference('');
+    TestCompositeSelfReference;
 
     WriteLn('SUCCESS: SQLite round trips complete');
   except

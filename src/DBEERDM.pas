@@ -1258,8 +1258,44 @@ var EERModel: TEERModel;
   theDatatype: TEERDatatype;
   theRel: TEERRel;
   sqlcmd, quotedName, DeclType, DatatypeParams, DefVal,
-    prevIndex, fkId, pkColName, fkColName: string;
+    prevIndex, fkId, onDelete, onUpdate: string;
+  PKColumns, FKColumns: TStringList;
   pkColCount: integer;
+
+  // RefreshObj expects one mapping for each primary key column. A partial
+  // mapping can make CheckAllRelations add or delete columns on this table.
+  function ValidSelfReference: Boolean;
+  var k, KeyCount: integer;
+    Col: TEERColumn;
+  begin
+    Result:=False;
+    KeyCount:=0;
+    for k:=0 to theTable.Columns.Count-1 do
+    begin
+      Col:=TEERColumn(theTable.Columns[k]);
+      if(Col.PrimaryKey)then
+      begin
+        inc(KeyCount);
+        // FKFields stores each pair as name=value.
+        if(Col.ColName='')or(Pos('=', Col.ColName)>0)or
+          (PKColumns.IndexOf(Col.ColName)=-1)then
+          exit;
+      end;
+    end;
+    if(KeyCount<>PKColumns.Count)then
+      exit;
+    for k:=0 to FKColumns.Count-1 do
+    begin
+      // Removing a relation deletes obsolete FK columns. Never put the
+      // table's own primary key at risk by reusing it on the child side.
+      Col:=TEERColumn(theTable.GetColumnByName(FKColumns[k]));
+      if(Col=nil)or(Col.PrimaryKey)or(FKColumns[k]='')or
+        (FKColumns.IndexOf(FKColumns[k])<>k)then
+        exit;
+    end;
+    Result:=True;
+  end;
+
 begin
   EERModel:=theModel;
 
@@ -1277,6 +1313,8 @@ begin
 
   //Get Tables
   DbTables:=TList.Create;
+  PKColumns:=TStringList.Create;
+  FKColumns:=TStringList.Create;
   try
     //---------------------------------------------------
 
@@ -1469,36 +1507,36 @@ begin
           parentTbl:=TEERTable(EERModel.GetEERObjectByName(EERTable,
             DMDB.SchemaSQLQuery.FieldByName('reftable').AsString));
 
-          //Referenced table not in the model (or self reference): skip this FK
-          if(parentTbl=nil)or(parentTbl=theTable)then
+          onDelete:=SQLiteRefActionCode(DMDB.SchemaSQLQuery.FieldByName('on_delete').AsString);
+          onUpdate:=SQLiteRefActionCode(DMDB.SchemaSQLQuery.FieldByName('on_update').AsString);
+          PKColumns.Clear;
+          FKColumns.Clear;
+          while(Not(DMDB.SchemaSQLQuery.EOF))and
+            (DMDB.SchemaSQLQuery.FieldByName('fkid').AsString=fkId)do
           begin
-            while(Not(DMDB.SchemaSQLQuery.EOF))and
-              (DMDB.SchemaSQLQuery.FieldByName('fkid').AsString=fkId)do
-              DMDB.SchemaSQLQuery.Next;
-            continue;
+            PKColumns.Add(DMDB.SchemaSQLQuery.FieldByName('tocol').AsString);
+            FKColumns.Add(DMDB.SchemaSQLQuery.FieldByName('fromcol').AsString);
+            DMDB.SchemaSQLQuery.Next;
           end;
+
+          if(parentTbl=nil)or((parentTbl=theTable)and not ValidSelfReference)then
+            continue;
 
           theRel:=TEERRel(EERModel.NewRelation(rk_1nNonId, parentTbl, theTable, False));
           theRel.FKFields.Clear;
           theRel.FKFieldsComments.Clear;
           theRel.CreateRefDef:=True;
-          theRel.RefDef.Values['OnDelete']:=
-            SQLiteRefActionCode(DMDB.SchemaSQLQuery.FieldByName('on_delete').AsString);
-          theRel.RefDef.Values['OnUpdate']:=
-            SQLiteRefActionCode(DMDB.SchemaSQLQuery.FieldByName('on_update').AsString);
+          theRel.RefDef.Values['OnDelete']:=onDelete;
+          theRel.RefDef.Values['OnUpdate']:=onUpdate;
 
           //Build PK - FK Mapping
           AllFKColsArePK:=True;
-          while(Not(DMDB.SchemaSQLQuery.EOF))and
-            (DMDB.SchemaSQLQuery.FieldByName('fkid').AsString=fkId)do
+          for j:=0 to FKColumns.Count-1 do
           begin
-            fkColName:=DMDB.SchemaSQLQuery.FieldByName('fromcol').AsString;
-            pkColName:=DMDB.SchemaSQLQuery.FieldByName('tocol').AsString;
-
-            theRel.FKFields.Add(pkColName+'='+fkColName);
+            theRel.FKFields.Add(PKColumns[j]+'='+FKColumns[j]);
             theRel.FKFieldsComments.Add('');
 
-            theColumn:=TEERColumn(theTable.GetColumnByName(fkColName));
+            theColumn:=TEERColumn(theTable.GetColumnByName(FKColumns[j]));
             if(theColumn<>nil)then
             begin
               theColumn.IsForeignKey:=True;
@@ -1507,8 +1545,6 @@ begin
             end
             else
               AllFKColsArePK:=False;
-
-            DMDB.SchemaSQLQuery.Next;
           end;
 
           //FK columns that are all part of the child's PK: identifying relation
@@ -1539,6 +1575,8 @@ begin
     if(RevEngSkippedTables>0)then
       StatusLbl.Caption:=StatusLbl.Caption+' '+IntToStr(RevEngSkippedTables)+' existing table(s) skipped.';
   finally
+    FKColumns.Free;
+    PKColumns.Free;
     DbTables.Free;
   end;
 end;
