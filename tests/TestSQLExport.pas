@@ -18,7 +18,7 @@ uses
   Classes, SysUtils, Forms, Controls, Graphics, InterfaceBase,
   // MainDM added: the model needs the DMMain and DMEER data modules
   //EERModel, EERDM, LibXmlParser;
-  MainDM, EERModel, EERDM, LibXmlParser;
+  MainDM, EERModel, EERDM, LibXmlParser, EERExportSQLScript, Clipbrd;
 
 type
   // Exceptions raised inside LCL message handlers would otherwise end in the
@@ -73,6 +73,147 @@ begin
   if Index = 0 then
     raise ESaveInterrupted.Create('Interrupted while writing table prefixes');
   Result := inherited Get(Index);
+end;
+
+procedure TestSelectedSQLExport(Source: TEERModel);
+var
+  ExportForm: TEERExportSQLScriptFrom;
+  Child, Orders, OriginalParent, EmptyTable, Cart, Customer: TEERTable;
+  OrderRel: TEERRel;
+  Target, Script: string;
+  Data: TStringList;
+
+  procedure CheckOriginal;
+  begin
+    Data.LoadFromFile(Target);
+    Check(Data.Text = 'previous SQL' + LineEnding, 'Export damaged the existing file');
+  end;
+
+begin
+  WriteLn('Testing selected SQL export');
+  Child := TEERTable(Source.GetEERObjectByName(EERTable, 'onlineorderhasproduct'));
+  Orders := TEERTable(Source.GetEERObjectByName(EERTable, 'onlineorder'));
+  OrderRel := TEERRel(Source.GetEERObjectByName(EERRelation, 'CustOrderRel'));
+  Check(Assigned(Child) and Assigned(Orders) and Assigned(OrderRel),
+    'Missing order tables or relation');
+  Source.DeSelectAllObjs(nil);
+  ExportForm := TEERExportSQLScriptFrom.Create(ParentForm);
+  Target := GetTempFileName(GetTempDir(False), 'dbd');
+  Data := TStringList.Create;
+  try
+    ExportForm.SetModel(Source);
+    ExportForm.ExportSelTablesCBox.Checked := True;
+    ExportForm.FKCBox.Checked := True;
+    ExportForm.PhysicalCBox.Checked := True;
+    ExportForm.CommentsCBox.Checked := False;
+    ExportForm.StdInsertsCBox.Checked := False;
+    ExportForm.CBTargetDataBase.ItemIndex := ExportForm.CBTargetDataBase.Items.IndexOf('SQLite');
+    ExportForm.CBTargetDataBaseChange(nil);
+    Data.Add('previous SQL');
+    Data.SaveToFile(Target);
+
+    Check(not ExportForm.SaveSQLScript(Target), 'Export reported success with no selection');
+    CheckOriginal;
+    // Keep clipboard data in the LCL cache and discard it without publishing.
+    Clipboard.Open;
+    try
+      Clipboard.AsText := 'previous SQL';
+      ExportForm.CopyBtnClick(nil);
+      Check(Clipboard.AsText = 'previous SQL', 'Empty export cleared the clipboard');
+      Check(Pos('No SQL', ExportForm.StatusBar.SimpleText) > 0, 'Missing empty export feedback');
+    finally
+      SetClipboard(nil);
+    end;
+
+    ExportForm.DropTablesCBox.Checked := True;
+    EmptyTable := TEERTable.Create(Source, 'emptytable', '', 0, 0, nil);
+    try
+      EmptyTable.SetSelected(True);
+      Check(ExportForm.GetSQLScript = '', 'Generated DROP without a replacement table');
+    finally
+      EmptyTable.Free;
+    end;
+
+    Child.SetSelected(True);
+    Script := ExportForm.GetSQLScript;
+    Check((Pos('CREATE TABLE onlineorderhasproduct ', Script) > 0)
+      and (Pos('CREATE TABLE onlineorder ', Script) = 0)
+      and (Pos('CREATE TABLE product ', Script) = 0)
+      and (Pos('REFERENCES onlineorder(', Script) > 0)
+      and (Pos('-- Warning: Referenced table onlineorder ', Script) > 0)
+      and (Pos('-- Warning: Referenced table product ', Script) = 0),
+      'Incorrect external dependencies for onlineorderhasproduct');
+
+    Orders.SetSelected(True);
+    Orders.IsLinkedObject := True;
+    try
+      Check(ExportForm.GetSQLScript = Script, 'Filtered parent changed the selected export');
+    finally
+      Orders.IsLinkedObject := False;
+    end;
+
+    // Turn the disabled customer relation into a back edge in memory.
+    OriginalParent := OrderRel.SrcTbl;
+    OrderRel.SrcTbl := Child;
+    try
+      Script := ExportForm.GetSQLScript;
+      Check((Pos('-- Warning:', Script) = 0)
+        and (Pos('DROP TABLE onlineorderhasproduct;', Script) > 0)
+        and (Pos('DROP TABLE onlineorderhasproduct;', Script) < Pos('DROP TABLE onlineorder;', Script))
+        and (Pos('CREATE TABLE onlineorder ', Script) > 0)
+        and (Pos('CREATE TABLE onlineorder ', Script) < Pos('CREATE TABLE onlineorderhasproduct ', Script)),
+        'Incorrect DROP or CREATE order for selected tables');
+
+      ExportForm.DropTablesCBox.Checked := False;
+      OrderRel.CreateRefDef := True;
+      try
+        ExportForm.SaveSQLScript(Target);
+        Check(False, 'Expected a cycle between the selected tables');
+      except
+        on E: EInOutError do
+          Check((Pos('circular', E.Message) > 0) and (Pos(Child.ObjName, E.Message) > 0),
+            'Unexpected export error: ' + E.Message);
+      end;
+      CheckOriginal;
+      ExportForm.FKCBox.Checked := False;
+      ExportForm.PhysicalCBox.Checked := True;
+      Check(ExportForm.SaveSQLScript(Target), 'Disabled FK prevented export');
+      Data.LoadFromFile(Target);
+      Check((Pos('CREATE TABLE onlineorder ', Data.Text) > 0)
+        and (Pos('REFERENCES ', Data.Text) = 0) and (Pos('-- Warning:', Data.Text) = 0),
+        'Wrong script saved with FK generation disabled');
+    finally
+      OrderRel.SrcTbl := OriginalParent;
+      OrderRel.CreateRefDef := False;
+    end;
+
+    // The cart sorts alphabetically before its parent. DROP reverses FK order
+    // even when the new tables will be created without constraints.
+    Child.SetSelected(False);
+    Orders.SetSelected(False);
+    Cart := TEERTable(Source.GetEERObjectByName(EERTable, 'carthasproduct'));
+    Customer := TEERTable(Source.GetEERObjectByName(EERTable, 'onlinecustomer'));
+    Cart.SetSelected(True);
+    Customer.SetSelected(True);
+    try
+      ExportForm.DropTablesCBox.Checked := True;
+      Script := ExportForm.GetSQLScript;
+      Check((Pos('DROP TABLE carthasproduct;', Script) > 0)
+        and (Pos('DROP TABLE carthasproduct;', Script) < Pos('DROP TABLE onlinecustomer;', Script))
+        and (Pos('CREATE TABLE carthasproduct ', Script) > 0)
+        and (Pos('CREATE TABLE carthasproduct ', Script) < Pos('CREATE TABLE onlinecustomer ', Script)),
+        'DROP and CREATE did not respect their separate FK options');
+    finally
+      Cart.SetSelected(False);
+      Customer.SetSelected(False);
+    end;
+  finally
+    Child.SetSelected(False);
+    Orders.SetSelected(False);
+    Data.Free;
+    DeleteFile(Target);
+    ExportForm.Free;
+  end;
 end;
 
 procedure TestSafeModelSave;
@@ -346,6 +487,7 @@ begin
       end
       else
       begin
+        TestSelectedSQLExport(Model);
         TestSafeModelSave;
         TestModelRoundTrip(Model);
         WriteLn('SUCCESS: SQL export test complete, ', TableCount, ' tables');

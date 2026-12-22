@@ -265,7 +265,8 @@ type
     function GetEERIndexByID(id: integer): Pointer;
     //sorts all tables in the given list by the FK Reference
     //so the tables can be created / dropped in the correct order
-    procedure SortEERTableListByForeignKeyReferences(EERTableList: TList);
+    procedure SortEERTableListByForeignKeyReferences(EERTableList: TList;
+      ExportedFKsOnly: Boolean = False);
 
     //StoredSQLCmd functions
     function GetStoredSQLCmdIndex(SQLCmdType: integer; StoredPosition: string): integer;
@@ -6841,11 +6842,14 @@ begin
     SortTablesByRelCount:=0;
 end;
 
-procedure TEERModel.SortEERTableListByForeignKeyReferences(EERTableList: TList);
+procedure TEERModel.SortEERTableListByForeignKeyReferences(EERTableList: TList;
+  ExportedFKsOnly: Boolean);
 var i, j, k: integer;
   s: string;
   TableOrder, ValitatedTables: TStringList;
   TableValid: Boolean;
+  Table: TEERTable;
+  Rel: TEERRel;
 begin
   if(Assigned(EERTableList))then
   begin
@@ -6856,12 +6860,19 @@ begin
       // idtable=idrel, idrel, idrel, ...
       for i:=0 to EERTableList.Count-1 do
       begin
-        s:=IntToStr(TEERTable(EERTableList[i]).Obj_id)+'=';
+        Table:=TEERTable(EERTableList[i]);
+        s:=IntToStr(Table.Obj_id)+'=';
 
-        for j:=0 to TEERTable(EERTableList[i]).RelEnd.Count-1 do
-          if(TEERRel(TEERTable(EERTableList[i]).RelEnd[j]).SrcTbl<>
-            TEERRel(TEERTable(EERTableList[i]).RelEnd[j]).DestTbl)then
-            s:=s+IntToStr(TEERTable(TEERRel(TEERTable(EERTableList[i]).RelEnd[j]).SrcTbl).Obj_id)+', ';
+        for j:=0 to Table.RelEnd.Count-1 do
+        begin
+          Rel:=TEERRel(Table.RelEnd[j]);
+          if Rel.SrcTbl=Rel.DestTbl then Continue;
+          // A script can reference an existing table outside its selection.
+          // Synchronization still considers all model relations.
+          if ExportedFKsOnly and (not Rel.CreateRefDef or
+            (EERTableList.IndexOf(Rel.SrcTbl)<0)) then Continue;
+          s:=s+IntToStr(Rel.SrcTbl.Obj_id)+', ';
+        end;
 
         TableOrder.Add(s);
       end;
@@ -6883,12 +6894,13 @@ begin
           break;
       end;
 
-      //if there is not at least one relation, raise error
-      if(ValitatedTables.Count=0)then
+      // For script exports, report the affected tables below even if
+      // none can be created first.
+      if (ValitatedTables.Count=0) and not ExportedFKsOnly then
         raise EInOutError.Create(DMMain.GetTranslatedMessage('There are circular relations.', 76));
 
       k:=0;
-      while(TableOrder.Count>0)and
+      while(ValitatedTables.Count>0)and(TableOrder.Count>0)and
         (k<TableOrder.Count*EERTableList.Count*2)do
       begin
         i:=0;

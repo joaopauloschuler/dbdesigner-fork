@@ -115,15 +115,16 @@ type
     procedure CBAutoIncrementClick(Sender: TObject);
     procedure CBLastDeleteClick(Sender: TObject);
   private
-    { Private declarations }
+    function TryGetSQLScript(out Script: string): Boolean;
+    procedure ReportExportError(const Msg: string; E: Exception);
     function GetSqlGeneratorOrSequence(DataBaseType:string):string;
 
     function GetDtExclusionSqlTableDef(DbType, TbName, ColName: string): string;
   public
-    { Public declarations }
     EERModel: TEERModel;
     ScriptMode: integer;
     theRegions: TList;
+    function SaveSQLScript(const FileName: string): Boolean;
   end;
 
 var
@@ -131,7 +132,7 @@ var
 
 implementation
 
-uses MainDM, EERDM, GUIDM, StrUtils;
+uses MainDM, EERDM, GUIDM, StrUtils, SafeFileSave;
 
 {$R *.lfm}
 
@@ -191,6 +192,24 @@ begin
 end;
 
 
+function ExternalFKWarnings(Table: TEERTable; Tables: TList): string;
+var
+  i: Integer;
+  Rel: TEERRel;
+  ParentName: string;
+begin
+  Result:='';
+  for i:=0 to Table.RelEnd.Count-1 do
+  begin
+    Rel:=TEERRel(Table.RelEnd[i]);
+    if not Rel.CreateRefDef or (Tables.IndexOf(Rel.SrcTbl)>=0) then Continue;
+    ParentName:=StringReplace(Rel.SrcTbl.ObjName, #13, ' ', [rfReplaceAll]);
+    ParentName:=StringReplace(ParentName, #10, ' ', [rfReplaceAll]);
+    Result:=Result+'-- Warning: Referenced table '+ParentName+
+      ' is outside this export and must already exist.'+#13#10;
+  end;
+end;
+
 function TEERExportSQLScriptFrom.GetSQLScript: string;
 var
   s: string;
@@ -233,28 +252,24 @@ begin
           TEERRegion(theRegions[i-1]).GetEERObjsInRegion([EERTable], Tables, ExportSelTablesCBox.Checked);
     end;
 
-    if tables.count=0 then
+    // GetSQLCreateCode skips tables without columns. Exclude them before
+    // ordering or generating any corresponding DROP statements.
+    for i:=Tables.Count-1 downto 0 do
     begin
-      exit;
+      theEERTbl:=Tables[i];
+      if (theEERTbl.IsLinkedObject and not EERModel.CreateSQLforLinkedObjects)
+        or ((ScriptMode=0) and (theEERTbl.Columns.Count=0)) then
+        Tables.Delete(i);
     end;
-
-    //Remove Linked Tables if CreateSQLforLinkedObjects is deactivated
-    if(Not(EERModel.CreateSQLforLinkedObjects))then
-    begin
-      i:=0;
-      while(i<Tables.Count)do
-        if(TEERTable(Tables[i]).IsLinkedObject)then
-          Tables.Delete(i)
-        else
-          inc(i);
-    end;
+    if Tables.Count=0 then Exit;
 
     //Sort tables alphabetically
     EERModel.SortEERObjectListByObjName(Tables);
 
-    //Sort in FK order
-    if(PhysicalCBox.Checked)then
-      EERModel.SortEERTableListByForeignKeyReferences(Tables);
+    // Drops must still respect existing constraints if CREATE omits them.
+    if PhysicalCBox.Checked and ((ScriptMode<>0) or FKCBox.Checked
+      or DropTablesCBox.Checked) then
+      EERModel.SortEERTableListByForeignKeyReferences(Tables, True);
 
     //When dropping the tables, reverse tablelist order
     if(ScriptMode=1)then
@@ -279,6 +294,8 @@ begin
         theEERTbl:=Tables[i];
         s:=s+theEERTbl.GetSQLDropCode(DropIfExists)+#13#10#13#10
       end;
+      if not FKCBox.Checked then
+        EERModel.SortEERObjectListByObjName(Tables);
     end;
 
 
@@ -298,6 +315,9 @@ begin
       theEERTbl:=Tables[i];
 
       if(ScriptMode=0)then
+      begin
+        if FKCBox.Checked then
+          s:=s+ExternalFKWarnings(theEERTbl, Tables);
         s:=s+theEERTbl.GetSQLCreateCode(PKCBox.Checked,
           IndicesCBox.Checked, FKCBox.Checked,
           TblOptionsCBox.Checked, StdInsertsCBox.Checked,
@@ -323,7 +343,8 @@ begin
           EdLastDeleteTriggerPrefix.Text
           )
           //SQLite: the table code is tidied, one empty line between tables
-          +IfThen(TargetDatabase = 'SQLite', #13#10, #13#10#13#10)
+          +IfThen(TargetDatabase = 'SQLite', #13#10, #13#10#13#10);
+      end
       else if(ScriptMode=1)then
         s:=s+theEERTbl.GetSQLDropCode(DropIfExists)+#13#10#13#10
       else if(ScriptMode=2)then
@@ -343,9 +364,38 @@ begin
 end;
 
 
+function TEERExportSQLScriptFrom.TryGetSQLScript(out Script: string): Boolean;
+begin
+  Script:=GetSQLScript;
+  Result:=Trim(Script)<>'';
+  if not Result then
+    StatusBar.SimpleText:='No SQL to export. Check the selected tables and region filters.';
+end;
+
+function TEERExportSQLScriptFrom.SaveSQLScript(const FileName: string): Boolean;
+var
+  Script: string;
+  Output: TAtomicTextFile;
+begin
+  Result:=TryGetSQLScript(Script);
+  if not Result then Exit;
+  Output:=TAtomicTextFile.Create(FileName);
+  try
+    Output.WriteLn(Script);
+    Output.Commit;
+  finally
+    Output.Free;
+  end;
+end;
+
+procedure TEERExportSQLScriptFrom.ReportExportError(const Msg: string; E: Exception);
+begin
+  StatusBar.SimpleText:=Msg;
+  MessageDlg(Msg+LineEnding+E.Message, mtError, [mbOK], 0);
+end;
+
 procedure TEERExportSQLScriptFrom.ExportBtnClick(Sender: TObject);
-var theFile: Textfile;
-  theSaveDialog: TSaveDialog;
+var theSaveDialog: TSaveDialog;
 begin
   theSaveDialog:=TSaveDialog.Create(nil);
   try
@@ -388,12 +438,14 @@ begin
           [mbYes, mbNo], 0)=mrNo)then
           Exit;
 
-      AssignFile(theFile, theSaveDialog.Filename);
-      ReWrite(theFile);
       try
-        WriteLn(theFile, GetSQLScript);
-      finally
-        CloseFile(theFile);
+        if not SaveSQLScript(theSaveDialog.FileName) then Exit;
+      except
+        on E: Exception do
+        begin
+          ReportExportError('Could not save SQL to "'+theSaveDialog.FileName+'".', E);
+          Exit;
+        end;
       end;
 
       if(ScriptMode=0)then
@@ -413,8 +465,18 @@ begin
 end;
 
 procedure TEERExportSQLScriptFrom.CopyBtnClick(Sender: TObject);
+var Script: string;
 begin
-  Clipboard.AsText:=GetSQLScript;
+  try
+    if not TryGetSQLScript(Script) then Exit;
+    Clipboard.AsText:=Script;
+  except
+    on E: Exception do
+    begin
+      ReportExportError('Could not copy SQL to the clipboard.', E);
+      Exit;
+    end;
+  end;
   if(ScriptMode=0)then
     StatusBar.SimpleText:=DMMain.GetTranslatedMessage('SQL Creates copied to Clipboard.', 206)
   else if(ScriptMode=1)then
