@@ -42,7 +42,7 @@ begin
 end;
 
 function ImportTables(ParentForm: TForm; const TableNames: string;
-  StdInserts: Boolean = False): TEERModel;
+  StdInserts: Boolean = False; GuessByPK: Boolean = False): TEERModel;
 var
   Tables: TStringList;
 begin
@@ -51,7 +51,7 @@ begin
   Tables := TStringList.Create;
   try
     Tables.CommaText := TableNames;
-    DMDBEER.EERSQLiteReverseEngineer(Result, nil, Tables, 3, True, False, nil,
+    DMDBEER.EERSQLiteReverseEngineer(Result, nil, Tables, 3, True, GuessByPK, nil,
       TLabel.Create(ParentForm), StdInserts);
   finally
     Tables.Free;
@@ -148,6 +148,58 @@ begin
       DMDB.OutputQry.Close;
     end;
     DMDB.SQLConn.ExecuteDirect('DROP TABLE child');
+    DMDB.SQLConn.ExecuteDirect('DROP TABLE parent');
+  finally
+    ParentForm.Free;
+  end;
+end;
+
+procedure TestNonPrimaryForeignKey(GuessByPK: Boolean);
+var
+  ParentForm: TForm;
+  Model: TEERModel;
+  ChildTable, DetailTable: TEERTable;
+  Code: TEERColumn;
+  Relation: TEERRel;
+begin
+  WriteLn('Testing a UNIQUE target with GuessByPK=', GuessByPK);
+  // Both heuristics would guess a relation in either direction.
+  DMDB.SQLConn.ExecuteDirect('CREATE TABLE parent(id INTEGER PRIMARY KEY, ' +
+    'code TEXT UNIQUE, idchild INTEGER)');
+  DMDB.SQLConn.ExecuteDirect('CREATE TABLE child(id INTEGER PRIMARY KEY, ' +
+    'idparent INTEGER, parent_code TEXT REFERENCES parent(code))');
+  DMDB.SQLConn.ExecuteDirect('CREATE INDEX by_code ON child(parent_code)');
+  DMDB.SQLConn.ExecuteDirect('CREATE TABLE detail(parent_id INTEGER PRIMARY KEY REFERENCES parent(id))');
+  ParentForm := TForm.Create(nil);
+  try
+    Model := ImportTables(ParentForm, 'parent,child,detail', False, GuessByPK);
+    ChildTable := TEERTable(Model.GetEERObjectByName(EERTable, 'child'));
+    DetailTable := TEERTable(Model.GetEERObjectByName(EERTable, 'detail'));
+    Check((ChildTable <> nil) and (DetailTable <> nil), 'Missing imported child table');
+    Code := TEERColumn(ChildTable.GetColumnByName('parent_code'));
+    Check((ChildTable.Columns.Count = 3) and (Code <> nil) and not Code.IsForeignKey,
+      'Import changed child columns or marked a skipped foreign key');
+    Check((ChildTable.RelStart.Count = 0) and (ChildTable.RelEnd.Count = 0),
+      'Import substituted a guessed relation for the UNIQUE target');
+    Check(DetailTable.RelEnd.Count = 1, 'Missing identifying relation');
+    Relation := TEERRel(DetailTable.RelEnd[0]);
+    Check((Relation.RelKind = rk_1n) and (Relation.FKFields.CommaText = 'id=parent_id'),
+      'Wrong identifying relation');
+
+    DMDB.SQLConn.ExecuteDirect('DROP TABLE child');
+    ExecuteScript(SQLiteDDL(ChildTable));
+    DMDB.OutputQry.SQL.Text :=
+      'SELECT (SELECT group_concat(name) FROM pragma_index_info(''by_code'')), ' +
+      '(SELECT COUNT(*) FROM pragma_foreign_key_list(''child''))';
+    DMDB.OutputQry.Open;
+    try
+      Check(DMDB.OutputQry.Fields[0].AsString = 'parent_code', 'Lost the child index');
+      Check(DMDB.OutputQry.Fields[1].AsInteger = 0, 'Export invented a foreign key');
+    finally
+      DMDB.OutputQry.Close;
+    end;
+    DMDB.SQLConn.ExecuteDirect('DROP TABLE child');
+    DMDB.SQLConn.ExecuteDirect('DROP TABLE detail');
     DMDB.SQLConn.ExecuteDirect('DROP TABLE parent');
   finally
     ParentForm.Free;
@@ -655,6 +707,8 @@ begin
     TestCompositeForeignKey('(a,b,c)', '', 'a=x,b=y,c=z', '(1,2,3)');
     TestCompositeForeignKey('(c,a,b)', '', 'c=x,a=y,b=z', '(3,1,2)');
     TestCompositeForeignKey('(c,a,b)', '(b,c,a)', 'b=x,c=y,a=z', '(2,3,1)');
+    TestNonPrimaryForeignKey(False);
+    TestNonPrimaryForeignKey(True);
     TestSelfReference('(id)');
     TestSelfReference('');
     TestCompositeSelfReference;

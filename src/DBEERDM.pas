@@ -74,7 +74,8 @@ type
     procedure EERMySQLReverseEngineer2(theModel: Pointer; DBConn: Pointer; theTables: TStringList; XCount: integer; BuildRelations: Boolean; BuildRelUsingPrimKey: Boolean; DatatypeSubst: TStringList; StatusLbl: TLabel = nil; CreateStdInserts: Boolean = False; limitStdIns: integer = 0);
     procedure BuildTableFromCreateStatement(theTable: TEERTable; theCreateStatement: string; Syntax: CreateTableSyntax);
 
-    procedure EERReverseEngineerMakeRelations(theModel: Pointer; theTables: TList; BuildRelUsingPrimKey: Boolean; SkipExisting: Boolean = False);
+    procedure EERReverseEngineerMakeRelations(theModel: Pointer; theTables: TList; BuildRelUsingPrimKey: Boolean;
+      SkipExisting: Boolean = False; SkippedPairs: TStrings = nil);
     procedure EERReverseEngineerPlaceTables(theModel: Pointer; theTables: TList; XCount: integer);
     procedure EERReverseEngineerCreateStdInserts(theModel: Pointer; theTables: TList; limit: integer;
       StatusLbl: TLabel = nil; ImportSchema: Boolean = False);
@@ -1247,6 +1248,15 @@ begin
   end;
 end;
 
+// The relation heuristic considers both directions of each table pair.
+function TablePairKey(A, B: TEERTable): string;
+begin
+  if(A.Obj_id<B.Obj_id)then
+    Result:=IntToStr(A.Obj_id)+':'+IntToStr(B.Obj_id)
+  else
+    Result:=IntToStr(B.Obj_id)+':'+IntToStr(A.Obj_id);
+end;
+
 procedure TDMDBEER.EERSQLiteReverseEngineer(theModel: Pointer; DBConn: Pointer; theTables: TStringList; XCount: integer; BuildRelations: Boolean; BuildRelUsingPrimKey: Boolean; DatatypeSubst: TStringList; StatusLbl: TLabel = nil; CreateStdInserts: Boolean = False; limitStdIns: integer = 0);
 var EERModel: TEERModel;
   i, j: integer;
@@ -1259,20 +1269,20 @@ var EERModel: TEERModel;
   theRel: TEERRel;
   sqlcmd, quotedName, DeclType, DatatypeParams, DefVal,
     prevIndex, fkId, onDelete, onUpdate: string;
-  PKColumns, FKColumns: TStringList;
+  PKColumns, FKColumns, SkippedPairs: TStringList;
   pkColCount: integer;
 
-  // RefreshObj expects one mapping for each primary key column. A partial
-  // mapping can make CheckAllRelations add or delete columns on this table.
-  function ValidSelfReference: Boolean;
+  // RefreshObj expects exactly the parent's primary key. A partial or
+  // alternate key can make CheckAllRelations add or delete child columns.
+  function ValidForeignKey: Boolean;
   var k, KeyCount: integer;
     Col: TEERColumn;
   begin
     Result:=False;
     KeyCount:=0;
-    for k:=0 to theTable.Columns.Count-1 do
+    for k:=0 to parentTbl.Columns.Count-1 do
     begin
-      Col:=TEERColumn(theTable.Columns[k]);
+      Col:=TEERColumn(parentTbl.Columns[k]);
       if(Col.PrimaryKey)then
       begin
         inc(KeyCount);
@@ -1286,10 +1296,9 @@ var EERModel: TEERModel;
       exit;
     for k:=0 to FKColumns.Count-1 do
     begin
-      // Removing a relation deletes obsolete FK columns. Never put the
-      // table's own primary key at risk by reusing it on the child side.
+      // Only a self-reference puts the parent's own key at risk.
       Col:=TEERColumn(theTable.GetColumnByName(FKColumns[k]));
-      if(Col=nil)or(Col.PrimaryKey)or(FKColumns[k]='')or
+      if(Col=nil)or((parentTbl=theTable)and Col.PrimaryKey)or(FKColumns[k]='')or
         (FKColumns.IndexOf(FKColumns[k])<>k)then
         exit;
     end;
@@ -1315,7 +1324,10 @@ begin
   DbTables:=TList.Create;
   PKColumns:=TStringList.Create;
   FKColumns:=TStringList.Create;
+  SkippedPairs:=TStringList.Create;
   try
+    SkippedPairs.Sorted:=True;
+    SkippedPairs.Duplicates:=dupIgnore;
     //---------------------------------------------------
 
     DMDB.SchemaSQLQuery.SetSchemaInfo(stNoSchema, '', '');
@@ -1519,8 +1531,14 @@ begin
             DMDB.SchemaSQLQuery.Next;
           end;
 
-          if(parentTbl=nil)or((parentTbl=theTable)and not ValidSelfReference)then
+          if(parentTbl=nil)then
             continue;
+          if(not ValidForeignKey)then
+          begin
+            // Don't replace an unsupported declaration with a guessed key.
+            SkippedPairs.Add(TablePairKey(parentTbl, theTable));
+            continue;
+          end;
 
           theRel:=TEERRel(EERModel.NewRelation(rk_1nNonId, parentTbl, theTable, False));
           theRel.FKFields.Clear;
@@ -1559,7 +1577,7 @@ begin
 
       //2. Guess the remaining ones by name / primary key like the other
       //   drivers do, without duplicating the native ones
-      EERReverseEngineerMakeRelations(EERModel, DbTables, BuildRelUsingPrimKey, True);
+      EERReverseEngineerMakeRelations(EERModel, DbTables, BuildRelUsingPrimKey, True, SkippedPairs);
     end;
 
     if(StatusLbl<>nil)then
@@ -1575,6 +1593,7 @@ begin
     if(RevEngSkippedTables>0)then
       StatusLbl.Caption:=StatusLbl.Caption+' '+IntToStr(RevEngSkippedTables)+' existing table(s) skipped.';
   finally
+    SkippedPairs.Free;
     FKColumns.Free;
     PKColumns.Free;
     DbTables.Free;
@@ -2203,7 +2222,8 @@ begin
   end;
 end;
 
-procedure TDMDBEER.EERReverseEngineerMakeRelations(theModel: Pointer; theTables: TList; BuildRelUsingPrimKey: Boolean; SkipExisting: Boolean = False);
+procedure TDMDBEER.EERReverseEngineerMakeRelations(theModel: Pointer; theTables: TList; BuildRelUsingPrimKey: Boolean;
+  SkipExisting: Boolean = False; SkippedPairs: TStrings = nil);
 var i, j, k, l: integer;
   EERModel: TEERModel;
   srcPKIndex: TEERIndex;
@@ -2217,6 +2237,12 @@ var i, j, k, l: integer;
     RelationExists:=False;
     if(Not(SkipExisting))then
       exit;
+    if(SkippedPairs<>nil)and(SkippedPairs.Count>0)and
+      (SkippedPairs.IndexOf(TablePairKey(SrcTbl, DestTbl))<>-1)then
+    begin
+      RelationExists:=True;
+      exit;
+    end;
     for m:=0 to SrcTbl.RelStart.Count-1 do
       if(TEERRel(SrcTbl.RelStart[m]).DestTbl=DestTbl)then
       begin
