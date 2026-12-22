@@ -33,14 +33,28 @@ var
   TempName: string;
   {$IFDEF UNIX}
   Info: Stat;
-  Mode: Integer;
+  Mode, Depth: Integer;
+  LinkTarget: string;
   {$ENDIF}
 begin
   inherited Create;
   FHandle:=feInvalidHandle;
   FFileName:=FileName;
+  {$IFDEF UNIX}
+  // Let the kernel resolve ".." through symlinked directories. ReadAllLinks
+  // collapses it lexically, which can select a different file.
+  for Depth:=1 to 40 do
+  begin
+    LinkTarget:=fpReadLink(FFileName);
+    if LinkTarget='' then Break;
+    if LinkTarget[1]<>'/' then
+      LinkTarget:=Copy(FFileName, 1, LastDelimiter('/', FFileName))+LinkTarget;
+    FFileName:=LinkTarget;
+  end;
+  {$ELSE}
   if FileIsSymlink(FileName) then
     FFileName:=ReadAllLinks(FileName, True);
+  {$ENDIF}
 
   if CreateGUID(ID) <> 0 then
     raise EInOutError.CreateFmt('Cannot create a temporary name for "%s"', [FileName]);
@@ -49,7 +63,8 @@ begin
   {$IFDEF UNIX}
   Mode:=&666; // Use the normal umask for a new file.
   FPermissions:=-1;
-  if fpStat(FFileName, Info) = 0 then
+  // Reject unresolved links, including cycles, before replacing anything.
+  if fpLStat(FFileName, Info) = 0 then
   begin
     // A writable directory alone must not grant permission to overwrite a file.
     if not fpS_ISREG(Info.st_mode) or (fpAccess(FFileName, W_OK) <> 0) then
@@ -57,7 +72,7 @@ begin
     FPermissions:=Info.st_mode and &777;
     Mode:=&600;
   end
-  else if fpGetErrNo <> ESysENOENT then
+  else if (fpGetErrNo <> ESysENOENT) or (FFileName <> FileName) then
     RaiseLastOSError;
   FHandle:=fpOpen(TempName, O_WRONLY or O_CREAT or O_EXCL, Mode);
   {$ELSE}

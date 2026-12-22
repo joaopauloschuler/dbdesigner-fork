@@ -81,7 +81,10 @@ var
   Data: TStringList;
   ID: TGUID;
   Dir, Target, Temp, OldName, OldPath: string;
-  {$IFDEF UNIX}Info: Stat;{$ENDIF}
+  {$IFDEF UNIX}
+  Info: Stat;
+  RealDir, AliasDir, LinkName, RealTarget: string;
+  {$ENDIF}
 begin
   WriteLn('Testing failed and temporary model saves');
   Check(CreateGUID(ID) = 0, 'Cannot generate test directory name');
@@ -125,6 +128,31 @@ begin
     {$IFDEF UNIX}
     Check((fpStat(Target, Info) = 0) and ((Info.st_mode and &777) = &600),
       'Overwriting model changed file permissions');
+
+    // alias/link.xml points one directory above real/sub, not above alias.
+    RealDir := Dir + '/real';
+    AliasDir := Dir + '/alias';
+    LinkName := AliasDir + '/link.xml';
+    RealTarget := RealDir + '/saved.xml';
+    try
+      Check(ForceDirectories(RealDir + '/sub'), 'Cannot create link target directory');
+      Check(fpSymlink('real/sub', PChar(AliasDir)) = 0, 'Cannot create directory link');
+      Check(fpSymlink('../saved.xml', PChar(LinkName)) = 0, 'Cannot create model link');
+      Data.Text := 'old target';
+      Data.SaveToFile(RealTarget);
+      Source.SaveToFile(LinkName, False, True, False);
+      Check(fpReadLink(LinkName) = '../saved.xml', 'Save replaced the model link');
+      Data.LoadFromFile(RealTarget);
+      Check(Pos('</DBMODEL>', Data.Text) > 0, 'Save missed the linked model');
+      Data.LoadFromFile(Target);
+      Check(Pos('ModelName="saved"', Data.Text) > 0, 'Save overwrote an unrelated model');
+    finally
+      DeleteFile(LinkName);
+      DeleteFile(AliasDir);
+      DeleteFile(RealTarget);
+      RemoveDir(RealDir + '/sub');
+      RemoveDir(RealDir);
+    end;
     {$ENDIF}
 
     Source.SaveToFile(Temp, False, True, False);
