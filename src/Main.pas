@@ -1252,10 +1252,15 @@ end;
 procedure TMainForm.SaveModelasImageMIClick(Sender: TObject);
 var ModelBmp: TBitmap;
   theSaveDialog: TSaveDialog;
+  SelectedOnly: Boolean;
 begin
   if(FActiveEERForm<>nil)then
     if(FActiveEERForm.Classname='TEERForm')then
     begin
+      SelectedOnly:=TMenuItem(Sender).Tag=2;
+      if SelectedOnly and (TEERForm(FActiveEERForm).EERModel.GetFirstSelectedObj=nil) then
+        Exit;
+
       theSaveDialog:=TSaveDialog.Create(nil);
       try
 {$IFDEF MSWINDOWS}
@@ -1291,7 +1296,8 @@ begin
           //Save File
           ModelBmp:=TBitmap.Create;
           try
-            TEERForm(FActiveEERForm).EERModel.PaintModelToImage(ModelBmp, (TMenuItem(Sender).Tag=2));
+            TEERForm(FActiveEERForm).EERModel.PaintModelToImage(ModelBmp, SelectedOnly);
+            if SelectedOnly and ModelBmp.Empty then Exit;
 
             //Use this function to save PNGs, too
             DMMain.SaveBitmap({$IFDEF FPC}ModelBmp{$ELSE}ModelBmp.Handle{$ENDIF}, theSaveDialog.Filename, ExtractFileExt(theSaveDialog.Filename));
@@ -3777,9 +3783,13 @@ begin
   if(FActiveEERForm.Classname<>'TEERForm')then
     Exit;
 
+  if TEERForm(FActiveEERForm).EERModel.GetFirstSelectedObj=nil then
+    Exit;
+
   ModelBmp:=TBitmap.Create;
   try
     TEERForm(FActiveEERForm).EERModel.PaintModelToImage(ModelBmp, True);
+    if ModelBmp.Empty then Exit;
 
     //TClipboard.Assign(TBitmap) publishes the image as image/bmp (pcfBitmap)
     Clipboard.Assign(ModelBmp);

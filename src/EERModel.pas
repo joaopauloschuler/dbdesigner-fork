@@ -376,6 +376,7 @@ type
     //Reserved Words
     ReservedWords: TStringList;
 
+    procedure PaintSelectionToImage(ModelBmp: TBitmap);
     procedure WriteModelFile(const fname: string; SavedName: string;
       WriteSettings, OnlySelected, UpdateModelFileName: Boolean);
   public
@@ -5529,69 +5530,178 @@ begin
   end;
 end;
 
+procedure TEERModel.PaintSelectionToImage(ModelBmp: TBitmap);
+type
+  TPaintPart = procedure(theCanvas: TCanvas; xo, yo: integer) of object;
+var
+  Selection: TList;
+  Crop: TRect;
+  i, OldDPI, OldIconSize, OldIconDSize: integer;
+  OldZoom: double;
+  OldSpecial, OldDisablePaint: Boolean;
+
+  //Table and note sizes depend on font metrics at the target zoom. A
+  //connector also needs both table sizes, even when exported on its own.
+  procedure LayoutSelection;
+  var j, OldOffset: integer;
+    Obj: TEERObj;
+  begin
+    for j:=0 to Selection.Count-1 do
+    begin
+      Obj:=TEERObj(Selection[j]);
+      if Obj is TEERRel then
+      begin
+        with TEERRel(Obj) do
+        begin
+          if Invisible then Continue;
+          SrcTbl.RefreshObj;
+          DestTbl.RefreshObj;
+          //RefreshObj can clamp the bend to the space between the tables.
+          OldOffset:=MidOffset;
+          try
+            RefreshObj;
+          finally
+            MidOffset:=OldOffset;
+          end;
+        end;
+      end
+      else if not (Obj is TEERRegion) then
+        Obj.RefreshObj;
+    end;
+  end;
+
+  //Measure and draw the same parts. Relation labels can be dragged
+  //outside the connector's rectangle in any direction.
+  procedure Visit(Obj: TEERObj; Target: TCanvas);
+    procedure Part(const R: TRect; Draw: TPaintPart);
+    begin
+      if Assigned(Target) then
+        Draw(Target, R.Left-Crop.Left, R.Top-Crop.Top)
+      else if IsRectEmpty(Crop) then
+        Crop:=R
+      else
+        UnionRect(Crop, Crop, R);
+    end;
+  begin
+    if Obj is TEERRel then
+      with TEERRel(Obj) do
+      begin
+        if Invisible then Exit;
+        Part(BoundsRect, PaintObj2Canvas_RelStart);
+        Part(RelEnd.BoundsRect, PaintObj2Canvas_RelEnd);
+        if not Splitted then
+        begin
+          Part(RelMiddle.BoundsRect, PaintObj2Canvas_RelMiddle);
+          if DMEER.DisplayRelationNames and (RelKind<>rk_11Sub) then
+            Part(RelCaption.BoundsRect, PaintObj2Canvas_RelCaption);
+        end;
+        if Splitted or ((DMEER.Notation=noStandard2) and (RelKind<>rk_11Sub)) then
+        begin
+          Part(RelStartInterval.BoundsRect, PaintObj2Canvas_RelStartInterval);
+          Part(RelEndInterval.BoundsRect, PaintObj2Canvas_RelEndInterval);
+        end;
+      end
+    else
+      Part(Types.Bounds(Obj.Obj_X, Obj.Obj_Y, Obj.Obj_W, Obj.Obj_H), Obj.PaintObj2Canvas);
+  end;
+
+  procedure DrawObject(Obj: TEERObj);
+  begin
+    //Suppress the dotted outline without triggering SetSelected's UI refresh.
+    Obj.IsSelected:=False;
+    try
+      Visit(Obj, ModelBmp.Canvas);
+    finally
+      Obj.IsSelected:=True;
+    end;
+  end;
+
+begin
+  Selection:=TList.Create;
+  try
+    GetEERObjectList([EERAllObjects], Selection, True);
+    if Selection.Count=0 then Exit;
+
+    OldZoom:=ZoomFac;
+    OldIconSize:=RelIconSize;
+    OldIconDSize:=RelIconDSize;
+    OldDPI:=DPI;
+    OldSpecial:=PaintingToSpecialCanvas;
+    OldDisablePaint:=DMEER.DisablePaint;
+    PaintingToSpecialCanvas:=True;
+    DMEER.DisablePaint:=True;
+    try
+      ZoomFac:=100;
+      DPI:=72;
+      if DMEER.Notation=noErwin then RelIconSize:=9 else RelIconSize:=18;
+      RelIconDSize:=RelIconSize div 2;
+      LayoutSelection;
+
+      Crop:=Rect(0, 0, 0, 0);
+      for i:=0 to Selection.Count-1 do
+        Visit(TEERObj(Selection[i]), nil);
+      if IsRectEmpty(Crop) then Exit;
+
+      ModelBmp.SetSize(Crop.Right-Crop.Left, Crop.Bottom-Crop.Top);
+      ModelBmp.Canvas.Brush.Color:=clWhite;
+      ModelBmp.Canvas.FillRect(Rect(0, 0, ModelBmp.Width, ModelBmp.Height));
+      ModelBmp.Canvas.Font.Name:=DefModelFont;
+
+      //Match PaintModel's stacking order, with regions behind the objects.
+      for i:=Selection.Count-1 downto 0 do
+        if TObject(Selection[i]) is TEERRegion then
+          DrawObject(TEERObj(Selection[i]));
+      for i:=Selection.Count-1 downto 0 do
+        if not (TObject(Selection[i]) is TEERRegion) then
+          DrawObject(TEERObj(Selection[i]));
+    finally
+      ZoomFac:=OldZoom;
+      RelIconSize:=OldIconSize;
+      RelIconDSize:=OldIconDSize;
+      DPI:=OldDPI;
+      try
+        LayoutSelection;
+      finally
+        PaintingToSpecialCanvas:=OldSpecial;
+        DMEER.DisablePaint:=OldDisablePaint;
+      end;
+    end;
+  finally
+    Selection.Free;
+  end;
+end;
+
 procedure TEERModel.PaintModelToImage(ModelBmp: TBitmap; PaintSelectedOnly: Boolean = False);
 var i, x, y, w, h: integer;
-  SelObjList: TList;
 begin
+  if PaintSelectedOnly then
+  begin
+    PaintSelectionToImage(ModelBmp);
+    Exit;
+  end;
+
   x:=Width;
   y:=Height;
   w:=0;
   h:=0;
+  for i:=0 to ComponentCount-1 do
+    if Components[i].ClassParent=TEERObj then
+      with TEERObj(Components[i]) do
+      begin
+        x:=Min(x, Obj_X);
+        y:=Min(y, Obj_Y);
+        w:=Max(w, Obj_X+Obj_W);
+        h:=Max(h, Obj_Y+Obj_H);
+      end;
 
-  SelObjList:=TList.Create;
-  try
-    //Only Export model area
-    for i:=0 to ComponentCount-1 do
-      if(Components[i].ClassParent=TEERObj)then
-        if(TEERObj(Components[i]).Selected)or
-          (Not(PaintSelectedOnly))then
-        begin
-          if(TEERObj(Components[i]).Obj_X<x)then
-            x:=TEERObj(Components[i]).Obj_X;
-          if(TEERObj(Components[i]).Obj_Y<y)then
-            y:=TEERObj(Components[i]).Obj_Y;
-          if(TEERObj(Components[i]).Obj_X+TEERObj(Components[i]).Obj_W>w)then
-            w:=TEERObj(Components[i]).Obj_X+TEERObj(Components[i]).Obj_W;
-          if(TEERObj(Components[i]).Obj_Y+TEERObj(Components[i]).Obj_H>h)then
-            h:=TEERObj(Components[i]).Obj_Y+TEERObj(Components[i]).Obj_H;
-
-          //If the user exports the selected objects
-          //deselect them, so no dottet line is drawn
-          if(PaintSelectedOnly)then
-          begin
-            TEERObj(Components[i]).SetSelected(False);
-            SelObjList.Add(Components[i]);
-          end;
-        end;
-
-//    ModelBmp.Width:=10000;     LOOK HERE!
-//    ModelBmp.Height:=10000;
-//    ModelBmp.Canvas.Rectangle(Rect(0, 0, 1, 1));
-//    ModelBmp.Canvas.Refresh;
-
-    ModelBmp.Width:=w;
-    ModelBmp.Height:=h;
-
-    ModelBmp.Canvas.Pen.Color:=clWhite;
-    ModelBmp.Canvas.Brush.Color:=clWhite;
-    ModelBmp.Canvas.Rectangle(Rect(0, 0, ModelBmp.Width-1, ModelBmp.Height-1));
-
-    if Assigned(ModelBmp.Canvas) then
-    begin
-
-      PaintModel(ModelBmp.Canvas,
-        100,
-        x, y, w, h, [EERTable, EERRegion, EERNote, EERRelation, EERImage]);
-
-    end;
-
-    //Select the objects again (if they have been
-    //deselected)
-    for i:=0 to SelObjList.Count-1 do
-      TEERObj(SelObjList[i]).SetSelected(True);
-  finally
-    SelObjList.Free;
-  end;
+  ModelBmp.Width:=w;
+  ModelBmp.Height:=h;
+  ModelBmp.Canvas.Pen.Color:=clWhite;
+  ModelBmp.Canvas.Brush.Color:=clWhite;
+  ModelBmp.Canvas.Rectangle(Rect(0, 0, ModelBmp.Width-1, ModelBmp.Height-1));
+  if Assigned(ModelBmp.Canvas) then
+    PaintModel(ModelBmp.Canvas, 100, x, y, w, h,
+      [EERTable, EERRegion, EERNote, EERRelation, EERImage]);
 end;
 
 
