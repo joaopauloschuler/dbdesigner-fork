@@ -236,8 +236,6 @@ type
     CustomColumnWidths: Boolean;
     FDoCellEdit: Boolean;
 
-    UndoXML: string;
-
     ColumnGridColumnCaptions: TStringList;
 
     procedure NextOptionRect(var Bounds: TRect; Datatype: TEERDatatype; Index: Integer);
@@ -545,14 +543,96 @@ begin
   Application.MainForm.SetFocus;
 end;
 
+function CanRenameFK(Rel: TEERRel; FieldIndex: Integer; FK: TEERColumn;
+  const NewName: string): Boolean;
+var i, j: Integer;
+  OtherCol: TEERColumn;
+  Incoming: TEERRel;
+  MappedName: string;
+begin
+  Result:=False;
+  //An identifying FK may itself be referenced by further relations.
+  if FK.PrimaryKey and (Rel.DestTbl.RelStart.Count>0) then
+    Exit;
+
+  //CheckAllRelations matches names case-insensitively. Neither name may
+  //belong to another column or mapping, including another key in this FK.
+  for i:=0 to Rel.DestTbl.Columns.Count-1 do
+  begin
+    OtherCol:=TEERColumn(Rel.DestTbl.Columns[i]);
+    if (OtherCol<>FK) and (SameText(OtherCol.ColName, FK.ColName) or
+      SameText(OtherCol.ColName, NewName)) then
+      Exit;
+  end;
+  for i:=0 to Rel.DestTbl.RelEnd.Count-1 do
+  begin
+    Incoming:=TEERRel(Rel.DestTbl.RelEnd[i]);
+    for j:=0 to Incoming.FKFields.Count-1 do
+    begin
+      if (Incoming=Rel) and (j=FieldIndex) then
+        Continue;
+      MappedName:=Incoming.FKFields.ValueFromIndex[j];
+      if SameText(MappedName, FK.ColName) or SameText(MappedName, NewName) then
+        Exit;
+    end;
+  end;
+  Result:=True;
+end;
+
+procedure RenameGeneratedFKs(Source: TEERTable; const OldTableName: string;
+  BeforeEdit: TStringList);
+var i, j: Integer;
+  Rel: TEERRel;
+  Child: TEERTable;
+  PK, FK: TEERColumn;
+  OldName, NewName: string;
+
+  procedure RememberEdit(Obj: TEERObj);
+  begin
+    if BeforeEdit.IndexOfObject(Obj)=-1 then
+      BeforeEdit.AddObject(Obj.GetObjAsXMLModel, Obj);
+  end;
+
+begin
+  for i:=0 to Source.RelStart.Count-1 do
+  begin
+    Rel:=TEERRel(Source.RelStart[i]);
+    Child:=Rel.DestTbl;
+    if (Rel.SrcTbl<>Source) or Rel.IsLinkedObject or (Child=nil) or
+      Child.IsLinkedObject or (Child.RelEnd.IndexOf(Rel)=-1) then
+      Continue;
+
+    for j:=0 to Rel.FKFields.Count-1 do
+    begin
+      PK:=Source.GetColumnByName(Rel.FKFields.Names[j]);
+      if (PK=nil) or not PK.PrimaryKey then
+        Continue;
+      OldName:=Rel.DefaultFKName(OldTableName, PK.ColName);
+      if Rel.FKFields.ValueFromIndex[j]<>OldName then
+        Continue;
+      FK:=Child.GetColumnByName(OldName);
+      NewName:=Rel.DefaultFKName(Source.ObjName, PK.ColName);
+      if (FK=nil) or not FK.IsForeignKey or (NewName=OldName) or
+        not CanRenameFK(Rel, j, FK, NewName) then
+        Continue;
+
+      RememberEdit(Child);
+      RememberEdit(Rel);
+      if FK.PrevColName='' then
+        FK.PrevColName:=OldName
+      else if FK.PrevColName=NewName then
+        FK.PrevColName:='';
+      FK.ColName:=NewName;
+      Rel.FKFields.ValueFromIndex[j]:=NewName;
+    end;
+  end;
+end;
+
 procedure TEditorTableForm.ApplyChanges;
-var i, j: integer;
-  s: string;
-  doLogAction,
-  UpdateFKColumnNames: Boolean;
-  originalTableName: string;
-  theTbl: TEERTable;
-  theRel: TEERRel;
+var i: integer;
+  s, originalTableName: string;
+  BeforeEdit: TStringList;
+  Obj: TEERObj;
 begin
   if(DoCellEdit)then
   begin
@@ -653,15 +733,7 @@ begin
 
   //Store previous tablename for DB-Sync only after change
   if(EERTable.PrevTableName=EERTable.ObjName)then
-  begin
     EERTable.PrevTableName:='';
-    UpdateFKColumnNames:=False;
-  end
-  else
-  begin
-    UpdateFKColumnNames:=True;
-    originalTableName:=SourceEERTable.ObjName;
-  end;
 
   //Store previous colname for DB-Sync only after change
   for i:=0 to EERTable.Columns.Count-1 do
@@ -673,80 +745,45 @@ begin
   //-------------------------------------------
 
   try
-    //Get Obj XML for undo
-    UndoXML:=SourceEERTable.GetObjAsXMLModel;
+    BeforeEdit:=TStringList.Create;
+    try
+      if not SourceEERTable.ObjIsEqualTo(EERTable) then
+        BeforeEdit.AddObject(SourceEERTable.GetObjAsXMLModel, SourceEERTable);
 
-    //Log action only when user has changed the object
-    if(SourceEERTable.ObjIsEqualTo(EERTable))then
-      doLogAction:=False
-    else
-      doLogAction:=True;
+      //PrevTableName tracks DB sync and can span several edits.
+      originalTableName:=SourceEERTable.ObjName;
+      SourceEERTable.Assign(EERTable);
+      if EERModel.TableNameInRefs and (originalTableName<>SourceEERTable.ObjName) then
+        RenameGeneratedFKs(SourceEERTable, originalTableName, BeforeEdit);
 
-    //Assigned changed table to original source table
-    SourceEERTable.Assign(EERTable);
-    //EERTable.Parent:=self;
+      //Rebuild mappings for edited PKs before CheckAllRelations creates
+      //replacement FK columns and removes orphans (model-edit #8).
+      SourceEERTable.RefreshRelations;
+      EERModel.CheckAllRelations;
 
+      SourceEERTable.RefreshStrechedImg:=True;
+      SourceEERTable.RefreshObj;
+      SourceEERTable.Invalidate;
+      DMEER.RefreshPalettes;
 
-    //-------------------------------------------
-    //Do Refresh Stuff
-
-    //Update FK Cols after table rename
-    if(UpdateFKColumnNames)then
-      for i:=0 to EERModel.ComponentCount-1 do
-        if(EERModel.Components[i].ClassNameIs('TEERTable'))then
-        begin
-          theTbl:=TEERTable(EERModel.Components[i]);
-
-          for j:=0 to theTbl.Columns.Count-1 do
-            if(Copy(TEERColumn(theTbl.Columns[j]).ColName, 1, Length(originalTableName))=
-              originalTableName)then
-            begin
-              TEERColumn(theTbl.Columns[j]).ColName:=SourceEERTable.ObjName+
-                Copy(TEERColumn(theTbl.Columns[j]).ColName, Length(originalTableName)+1,
-                  Length(TEERColumn(theTbl.Columns[j]).ColName));
-
-              theTbl.RefreshObj;
-              
-              break;
-            end;
-        end
-        else if(EERModel.Components[i].ClassNameIs('TEERRel'))then
-        begin
-          theRel:=TEERRel(EERModel.Components[i]);
-
-          for j:=0 to theRel.FKFields.Count-1 do
-            if(Copy(theRel.FKFields.ValueFromIndex[j], 1, Length(originalTableName))=
-              originalTableName)then
-            begin
-              theRel.FKFields.ValueFromIndex[j]:=SourceEERTable.ObjName+
-                Copy(theRel.FKFields.ValueFromIndex[j], Length(originalTableName)+1,
-                  Length(theRel.FKFields.ValueFromIndex[j]));
-            end;
+      if BeforeEdit.Count>0 then
+      begin
+        EERModel.StartSubActionLog(at_EditObj);
+        try
+          for i:=0 to BeforeEdit.Count-1 do
+          begin
+            Obj:=TEERObj(BeforeEdit.Objects[i]);
+            EERModel.LogSubAction(at_EditObj, Obj.Obj_id,
+              'BeforeEdit='+BeforeEdit[i]+#13#10+
+              'AfterEdit='+Obj.GetObjAsXMLModel+#13#10);
+          end;
+        finally
+          EERModel.EndSubAction;
         end;
-
-    //Let the relations rebuild their PK -> FK column mapping first: after a
-    //primary key was renamed TEERRel.RefreshObj drops the old FKFields entry
-    //and adds "<newname>=<FKPrefix><newname><FKPostfix>". CheckAllRelations
-    //then creates that column in the child table and removes the orphaned
-    //one. Without this the child lost its FK column and only got the new
-    //one on the next relation check (model-edit-bug-catalog #8).
-    SourceEERTable.RefreshRelations;
-
-    EERModel.CheckAllRelations;
-
-    SourceEERTable.RefreshStrechedImg:=True;
-
-    SourceEERTable.RefreshObj;
-    SourceEERTable.Invalidate;
-
-    DMEER.RefreshPalettes;
-
-    //Log the Action
-    if(doLogAction)then
-      EERModel.LogAction(at_EditObj,
-        SourceEERTable.Obj_id,
-        'BeforeEdit='+UndoXML+#13#10+
-        'AfterEdit='+SourceEERTable.GetObjAsXMLModel+#13#10);
+      end;
+    finally
+      BeforeEdit.Free;
+    end;
   except
     on x: Exception do
     begin

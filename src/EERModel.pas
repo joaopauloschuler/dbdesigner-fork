@@ -794,6 +794,8 @@ type
     procedure PaintObj2(theCanvas: TCanvas; theZoomfac: double = -1;
       x: integer = 0; y: integer = 0; w: integer = 0; h: integer = 0; SubObj: integer = 1);
 
+    function DefaultFKName(const TableName, PKName: string): string;
+
     // Caution: if Sender<>nil the RefreshObj WILL NOT call itself over the
     // RefreshRelations function preventing infinite recursive loop
     procedure RefreshObj(Sender: TObject = nil); override;
@@ -11979,6 +11981,21 @@ begin
     SortRelations:=0;
 end;
 
+function TEERRel.DefaultFKName(const TableName, PKName: string): string;
+begin
+  Result:=ParentEERModel.FKPrefix+PKName+ParentEERModel.FKPostfix;
+  if ParentEERModel.TableNameInRefs then
+  begin
+    //Prevent recursive mappings like tablename_tablename_tablename_id
+    if Copy(PKName, 1, Length(TableName)+1)=TableName+'_' then
+      Result:=PKName
+    else
+      Result:=TableName+'_'+Result;
+  end;
+  if (SrcTbl=DestTbl) and (PKName=Result) then
+    Result:=Result+'_2';
+end;
+
 // Caution: if Sender<>nil the RefreshObj WILL NOT call itself over the
 // RefreshRelations function preventing infinite recursive loop
 procedure TEERRel.RefreshObj(Sender: TObject = nil);
@@ -11999,25 +12016,7 @@ begin
       if(FKFields.IndexOfName(TEERColumn(SrcTbl.Columns[i]).ColName)=-1)and
         (TEERColumn(SrcTbl.Columns[i]).ColName<>'')then
       begin
-        //Build column name mapping
-        if(ParentEERModel.TableNameInRefs)then
-        begin
-          //Prevent recursive mappings like tablename_tablename_tablename_id
-          if(Copy(TEERColumn(SrcTbl.Columns[i]).ColName, 1, Length(SrcTbl.ObjName+'_'))=
-            SrcTbl.ObjName+'_')then
-            mappedColName:=TEERColumn(SrcTbl.Columns[i]).ColName
-          else
-            mappedColName:=SrcTbl.ObjName+'_'+
-              ParentEERModel.FKPrefix+TEERColumn(SrcTbl.Columns[i]).ColName+ParentEERModel.FKPostfix;
-        end
-        else
-          mappedColName:=ParentEERModel.FKPrefix+TEERColumn(SrcTbl.Columns[i]).ColName+ParentEERModel.FKPostfix;
-
-        //check if source table equals destination table
-        //and prevent same name
-        if(SrcTbl=DestTbl)and
-          (TEERColumn(SrcTbl.Columns[i]).ColName=mappedColName)then
-          mappedColName:=mappedColName+'_2';
+        mappedColName:=DefaultFKName(SrcTbl.ObjName, TEERColumn(SrcTbl.Columns[i]).ColName);
 
         FKFields.Add(TEERColumn(SrcTbl.Columns[i]).ColName+'='+mappedColName);
 
