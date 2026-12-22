@@ -332,6 +332,123 @@ begin
   end;
 end;
 
+procedure TestSelectionClipboard(Source: TEERModel);
+var
+  Dest: TEERModel;
+  Product, News, Employee, OldNews: TEERTable;
+  Bookshop, Persons: TEERLinkedModel;
+  Data: TStringList;
+  TempFile, XML, LegacyData: string;
+
+  procedure CopySelection;
+  begin
+    Source.SaveToFile(TempFile, False, True, False);
+    Data.LoadFromFile(TempFile);
+    XML := Data.Text;
+    Check((Pos('<QUERYDATA', XML) = 0) and (Pos('<PLUGINDATA', XML) = 0)
+      and (Pos('History/', XML) = 0) and (Pos('private payload', XML) = 0),
+      'Selection exposed query history or plugin data');
+  end;
+
+  procedure Paste(const Text: string);
+  begin
+    Data.Text := DMEER.AssignNewIDsToEERObjects(Text, True);
+    Data.SaveToFile(TempFile);
+    Dest.DeSelectAllObjs(nil);
+    Dest.LoadFromFile(TempFile, False, True);
+  end;
+
+  procedure CheckPasted(Table: TEERTable; LinkID: Integer);
+  var
+    k: Integer;
+    Added: TEERTable;
+  begin
+    for k := 0 to Dest.ComponentCount - 1 do
+      if Dest.Components[k] is TEERTable then
+      begin
+        Added := TEERTable(Dest.Components[k]);
+        if Added.Selected and (Added.ObjName = Table.ObjName) then
+        begin
+          Check((Added.IsLinkedObject = Table.IsLinkedObject) and (Added.IDLinkedModel = LinkID)
+            and (Added.Obj_id_Linked = Table.Obj_id_Linked), 'Incorrect link on ' + Table.ObjName);
+          Exit;
+        end;
+      end;
+    Check(False, 'Missing pasted table ' + Table.ObjName);
+  end;
+
+begin
+  WriteLn('Testing selection clipboard metadata');
+  Product := TEERTable(Source.GetEERObjectByName(EERTable, 'product'));
+  News := TEERTable(Source.GetEERObjectByName(EERTable, 'News'));
+  Employee := TEERTable(Source.GetEERObjectByName(EERTable, 'Employee'));
+  Source.DeSelectAllObjs(nil);
+  Source.AddPluginData('ClipboardTest', Product.Obj_id).Params.Add('private payload');
+  TempFile := GetTempFileName(GetTempDir(False), 'dbd');
+  Data := TStringList.Create;
+  Dest := TEERModel.Create(ParentForm);
+  try
+    // The full model passed to a plugin still includes all three sections.
+    Source.SaveToFile(TempFile, True, False, False);
+    Data.LoadFromFile(TempFile);
+    LegacyData := Copy(Data.Text, Pos('<PLUGINDATA>', Data.Text), MaxInt);
+    Dest.LoadFromFile(TempFile, True, False, True, False);
+    Check((Dest.GetPluginDataCount('ClipboardTest') = 1) and
+      (Dest.GetPluginDataByID('ClipboardTest', Product.Obj_id).Params[0] = 'private payload') and
+      (Dest.StoredSQLCmds.Count > 0) and (Dest.StoredSQLCmds.Count = Source.StoredSQLCmds.Count)
+      and (Dest.LinkedModels.Count = 2), 'Full save lost model data');
+    Bookshop := Dest.GetPlacedModelByID(1);
+    Persons := Dest.GetPlacedModelByID(2);
+    OldNews := TEERTable(Dest.GetEERObjectByName(EERTable, 'News'));
+
+    Product.SetSelected(True);
+    CopySelection;
+    Check((Pos('<LINKEDMODEL', XML) = 0) and (Pos('persons', XML) = 0),
+      'Plain selection exposed linked models');
+    Paste(XML);
+    CheckPasted(Product, -1);
+    Paste(StringReplace(XML, '</DBMODEL>', '<LINKEDMODELS></LINKEDMODELS></DBMODEL>', []));
+    LegacyData := StringReplace(LegacyData, 'ModelName="persons"', 'ModelName="unrelated"', []);
+    Paste(StringReplace(XML, '</DBMODEL>', LegacyData, []));
+    Check((Dest.LinkedModels.Count = 2) and (Dest.GetPlacedModelByID(1) = Bookshop)
+      and (Dest.GetPlacedModelByID(2) = Persons), 'Legacy paste replaced destination links');
+
+    Product.SetSelected(False);
+    News.SetSelected(True);
+    CopySelection;
+    Check((Pos('ModelName="bookshop"', XML) > 0) and (Pos('persons', XML) = 0)
+      and (Pos('User="mike"', XML) = 0), 'Selection included incorrect link definitions');
+
+    // Swap the destination IDs to exercise 1 -> 2 and 2 -> 1 in one paste.
+    Bookshop.IDLinkedModel := 2;
+    Persons.IDLinkedModel := 1;
+    OldNews.IDLinkedModel := 2;
+    Employee.IDLinkedModel := 2;
+    Employee.SetSelected(True);
+    CopySelection;
+    Paste(XML);
+    CheckPasted(News, 2);
+    CheckPasted(Employee, 1);
+    Check((Dest.LinkedModels.Count = 2) and (OldNews.IDLinkedModel = 2),
+      'Paste duplicated a link or changed an existing object');
+
+    Bookshop.ModelFilename := 'local.xml';
+    Paste(XML);
+    CheckPasted(News, 3);
+    CheckPasted(Employee, 1);
+    Check((Dest.LinkedModels.Count = 3) and (Dest.GetPlacedModelByID(2) = Bookshop)
+      and (Bookshop.ModelFilename = 'local.xml') and (OldNews.IDLinkedModel = 2)
+      and (Dest.GetPlacedModelByID(3).ModelFilename = Source.GetPlacedModelByID(1).ModelFilename),
+      'Conflicting link replaced the destination definition');
+  finally
+    Employee.IDLinkedModel := 1;
+    Source.DeSelectAllObjs(nil);
+    Dest.Free;
+    Data.Free;
+    DeleteFile(TempFile);
+  end;
+end;
+
 procedure TestModelRoundTrip(Source: TEERModel);
 const
   ExpectedPrefix = 'ação';
@@ -511,6 +628,7 @@ begin
         TestSelectedSQLExport(Model);
         TestSafeModelSave;
         TestModelRoundTrip(Model);
+        TestSelectionClipboard(Model);
         WriteLn('SUCCESS: SQL export test complete, ', TableCount, ' tables');
       end;
     finally

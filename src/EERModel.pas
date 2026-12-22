@@ -3298,6 +3298,18 @@ var theFile: TAtomicTextFile;
   xpos, ypos: integer;
   s: string;
   DecSep: char;
+  WritingLinks: Boolean;
+
+  function SelectionUsesLink(LinkID: integer): Boolean;
+  var k: integer;
+  begin
+    for k:=0 to ComponentCount-1 do
+      if (Components[k] is TEERObj) and TEERObj(Components[k]).Selected and
+        TEERObj(Components[k]).IsLinkedObject and (TEERObj(Components[k]).IDLinkedModel=LinkID) then
+        Exit(True);
+    Result:=False;
+  end;
+
 begin
   if(fname='')then
     raise EInOutError.Create(DMMain.GetTranslatedMessage('This model has no filename. Please use Save As... to save the model.', 31));
@@ -3521,53 +3533,58 @@ begin
 
       theFile.WriteLn('</METADATA>');
 
-
-    
-      //-----------------------------------------------------------
-      //PluginData
-      theFile.WriteLn('<PLUGINDATA>');
-
-      theFile.WriteLn('<PLUGINDATARECORDS>');
-      for i:=0 to PluginData.Count-1 do
+      if not OnlySelected then
       begin
         //PluginData
-        theFile.WriteLn('<PLUGINDATARECORD PluginName="'+DMMain.EncodeText4XML(TEERPluginData(PluginData[i]).PluginName)+'" '+
-          'Obj_id="'+IntToStr(TEERPluginData(PluginData[i]).Obj_id)+'" '+
-          'DataValue="nil">');
-        theFile.WriteLn('<PLUGINDATAPARAMS>');
-        for j:=0 to TEERPluginData(PluginData[i]).Params.Count-1 do
-          theFile.WriteLn('<PLUGINDATAPARAM Value="'+DMMain.EncodeText4XML(TEERPluginData(PluginData[i]).Params[j])+'" />');
-        theFile.WriteLn('</PLUGINDATAPARAMS>');
-        theFile.WriteLn('</PLUGINDATARECORD>');
+        theFile.WriteLn('<PLUGINDATA>');
+
+        theFile.WriteLn('<PLUGINDATARECORDS>');
+        for i:=0 to PluginData.Count-1 do
+        begin
+          //PluginData
+          theFile.WriteLn('<PLUGINDATARECORD PluginName="'+DMMain.EncodeText4XML(TEERPluginData(PluginData[i]).PluginName)+'" '+
+            'Obj_id="'+IntToStr(TEERPluginData(PluginData[i]).Obj_id)+'" '+
+            'DataValue="nil">');
+          theFile.WriteLn('<PLUGINDATAPARAMS>');
+          for j:=0 to TEERPluginData(PluginData[i]).Params.Count-1 do
+            theFile.WriteLn('<PLUGINDATAPARAM Value="'+DMMain.EncodeText4XML(TEERPluginData(PluginData[i]).Params[j])+'" />');
+          theFile.WriteLn('</PLUGINDATAPARAMS>');
+          theFile.WriteLn('</PLUGINDATARECORD>');
+        end;
+        theFile.WriteLn('</PLUGINDATARECORDS>');
+
+        theFile.WriteLn('</PLUGINDATA>');
+
+        //-----------------------------------------------------------
+        //QueryData
+        theFile.WriteLn('<QUERYDATA>');
+
+        theFile.WriteLn('<QUERYRECORDS>');
+        for i:=0 to StoredSQLCmds.Count-1 do
+        begin
+          theFile.WriteLn('<QUERYRECORD SQLCmdType="'+IntToStr(TStoredSQLCmd(StoredSQLCmds[i]).SQLCmdType)+'" '+
+            'StoredPosition="'+DMMain.EncodeText4XML(TStoredSQLCmd(StoredSQLCmds[i]).StoredPosition)+'" '+
+            'SQLText="'+DMMain.EncodeText4XML(TStoredSQLCmd(StoredSQLCmds[i]).SQLText)+'" />');
+        end;
+        theFile.WriteLn('</QUERYRECORDS>');
+
+        theFile.WriteLn('</QUERYDATA>');
       end;
-      theFile.WriteLn('</PLUGINDATARECORDS>');
 
-      theFile.WriteLn('</PLUGINDATA>');
-
-
-
-      //-----------------------------------------------------------
-      //QueryData
-      theFile.WriteLn('<QUERYDATA>');
-
-      theFile.WriteLn('<QUERYRECORDS>');
-      for i:=0 to StoredSQLCmds.Count-1 do
-      begin
-        theFile.WriteLn('<QUERYRECORD SQLCmdType="'+IntToStr(TStoredSQLCmd(StoredSQLCmds[i]).SQLCmdType)+'" '+
-          'StoredPosition="'+DMMain.EncodeText4XML(TStoredSQLCmd(StoredSQLCmds[i]).StoredPosition)+'" '+
-          'SQLText="'+DMMain.EncodeText4XML(TStoredSQLCmd(StoredSQLCmds[i]).SQLText)+'" />');
-      end;
-      theFile.WriteLn('</QUERYRECORDS>');
-
-      theFile.WriteLn('</QUERYDATA>');
-
-
-      //-----------------------------------------------------------
-      //Placed Models
-      theFile.WriteLn('<LINKEDMODELS>');
-
+      // Full saves include the section even when it is empty. A selection
+      // carries only the definitions needed by its linked objects.
+      WritingLinks:=not OnlySelected;
+      if WritingLinks then
+        theFile.WriteLn('<LINKEDMODELS>');
       for i:=0 to LinkedModels.Count-1 do
       begin
+        if OnlySelected and not SelectionUsesLink(TEERLinkedModel(LinkedModels[i]).IDLinkedModel) then
+          Continue;
+        if not WritingLinks then
+        begin
+          theFile.WriteLn('<LINKEDMODELS>');
+          WritingLinks:=True;
+        end;
         theFile.WriteLn('<LINKEDMODEL IDLinkedModel="'+IntToStr(TEERLinkedModel(LinkedModels[i]).IDLinkedModel)+'" '+
           'ModelName="'+DMMain.EncodeText4XML(TEERLinkedModel(LinkedModels[i]).ModelName)+'" '+
           'IDModel="'+IntToStr(TEERLinkedModel(LinkedModels[i]).IDModel)+'" '+
@@ -3581,7 +3598,8 @@ begin
           'User="'+DMMain.EncodeText4XML(TEERLinkedModel(LinkedModels[i]).User)+'" />');
       end;
 
-      theFile.WriteLn('</LINKEDMODELS>');
+      if WritingLinks then
+        theFile.WriteLn('</LINKEDMODELS>');
 
 
       theFile.WriteLn('</DBMODEL>');
@@ -3604,6 +3622,64 @@ var Parser: TXmlParser;
   s: string;
   DecSep: char;
   theTbl: TEERTable;
+  FirstNewComponent: integer;
+  IncomingLinks: TObjectList;
+
+  function MergeLink(Link: TEERLinkedModel): TEERLinkedModel;
+  var k: integer;
+  begin
+    // The local link ID can differ between models, even for the same source.
+    for k:=0 to LinkedModels.Count-1 do
+    begin
+      Result:=TEERLinkedModel(LinkedModels[k]);
+      if (Result.ModelName=Link.ModelName) and (Result.IDModel=Link.IDModel) and
+        (Result.IsStoredInDB=Link.IsStoredInDB) and (Result.ModelFilename=Link.ModelFilename) and
+        (Result.DriverName=Link.DriverName) and (Result.DBConnName=Link.DBConnName) and
+        (Result.HostCaption=Link.HostCaption) and (Result.HostName=Link.HostName) and
+        (Result.Database=Link.Database) and (Result.User=Link.User) then
+        Exit;
+    end;
+
+    if GetPlacedModelByID(Link.IDLinkedModel)<>nil then
+      Link.IDLinkedModel:=GetNextIDPlacedModel;
+    LinkedModels.Add(IncomingLinks.Extract(Link));
+    Result:=Link;
+  end;
+
+  procedure MergeIncomingLinks;
+  var Pending: TList;
+    Link, Target: TEERLinkedModel;
+    OldID, k, n: integer;
+    Obj: TEERObj;
+  begin
+    Pending:=TList.Create;
+    try
+      for k:=FirstNewComponent to ComponentCount-1 do
+        if (Components[k] is TEERObj) and TEERObj(Components[k]).IsLinkedObject then
+          Pending.Add(Components[k]);
+
+      // Older clipboards included every definition. Import a link only on
+      // first use and remove resolved objects so a new ID cannot match twice.
+      for k:=IncomingLinks.Count-1 downto 0 do
+      begin
+        Link:=TEERLinkedModel(IncomingLinks[k]);
+        OldID:=Link.IDLinkedModel;
+        Target:=nil;
+        for n:=Pending.Count-1 downto 0 do
+        begin
+          Obj:=TEERObj(Pending[n]);
+          if Obj.IDLinkedModel<>OldID then
+            Continue;
+          if Target=nil then
+            Target:=MergeLink(Link);
+          Obj.IDLinkedModel:=Target.IDLinkedModel;
+          Pending.Delete(n);
+        end;
+      end;
+    finally
+      Pending.Free;
+    end;
+  end;
 
   procedure GetDATATYPEGROUPS;
   var i: integer;
@@ -4033,7 +4109,10 @@ var Parser: TXmlParser;
           theEERLinkedModel.HostName:=DMMain.DecodeXMLText(Parser.CurAttr.Value('HostName'));
           theEERLinkedModel.Database:=DMMain.DecodeXMLText(Parser.CurAttr.Value('Database'));
           theEERLinkedModel.User:=DMMain.DecodeXMLText(Parser.CurAttr.Value('User'));
-          LinkedModels.Add(theEERLinkedModel);
+          if IncomingLinks<>nil then
+            IncomingLinks.Add(theEERLinkedModel)
+          else
+            LinkedModels.Add(theEERLinkedModel);
         end
         else
           break;
@@ -4071,8 +4150,12 @@ begin
 
 
       // Initialise Parser
+      FirstNewComponent:=ComponentCount;
+      IncomingLinks:=nil;
       Parser:=TXmlParser.Create;
       try
+        if not ReadSettings and AddDataToExistingModel then
+          IncomingLinks:=TObjectList.Create;
         Parser.Normalize := False;
 
         Parser.LoadFromFile(fname);
@@ -4453,7 +4536,8 @@ begin
               else if(Parser.CurName='LINKEDMODELS')then
               begin
                 try
-                  LinkedModels.Clear;
+                  if IncomingLinks=nil then
+                    LinkedModels.Clear;
 
                   GetLINKEDMODELS;
                 except
@@ -4478,7 +4562,10 @@ begin
             end;
           end;
         end;
+        if (IncomingLinks<>nil) and (IncomingLinks.Count>0) then
+          MergeIncomingLinks;
       finally
+        IncomingLinks.Free;
         Parser.Free;
       end;
     finally
@@ -4579,7 +4666,7 @@ begin
 
 {$ELSE}
 
-  if(DMEER.UseNewXMLParser)then
+  if DMEER.UseNewXMLParser or (not ReadSettings and AddDataToExistingModel) then
   begin
     LoadFromFile2(fname, ReadSettings, SelectObjs, MoveToSavedPosition, AddDataToExistingModel);
     Exit;
