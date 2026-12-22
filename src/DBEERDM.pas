@@ -2324,9 +2324,9 @@ procedure TDMDBEER.EERMySQLSyncDB(theModel: Pointer; DBConn: Pointer;
 var EERModel: TEERModel;
   i, j, k, position,
   ColNr: integer;
-  DbTables, DbColumns,
+  DbTables, DbColumns, DropColumns, ModifiedColumns,
   SQLStr, SQL2Str, IndexColumns, IndexColumnParams: TStringList;
-  ModelTables,
+  ModelTables, SkippedTables,
   IndexRecreate,
   DBIndices: TList;
   theTable: TEERTable;
@@ -2385,8 +2385,11 @@ begin
   IndexUpdateCounter:=0;
 
   ModelTables:=TList.Create;
+  SkippedTables:=TList.Create;
   DbTables:=TStringList.Create;
   DbColumns:=TStringList.Create;
+  DropColumns:=TStringList.Create;
+  ModifiedColumns:=TStringList.Create;
   SQLStr:=TStringList.Create;
   SQL2Str:=TStringList.Create;
   IndexColumns:=TStringList.Create;
@@ -2603,8 +2606,11 @@ begin
         try
 
         SQLStr.Clear;
+        SQL2Str.Clear;
         NewPrimaryKey:=False;
         DbColumns.Clear;
+        DropColumns.Clear;
+        ModifiedColumns.Clear;
         IndexColumns.Clear;
 
         //SHOW FULL FIELDS: Field, Type, Collation, Null, Key, Default, Extra,
@@ -2634,15 +2640,9 @@ begin
               break;
             end;
 
-          //drop column
+          //Confirm all unmatched columns together after closing the query.
           if(theColumn=nil)then
-          begin
-            Log.Add(DMMain.GetTranslatedMessage('Dropping column %s from table %s', 157,
-              DMDB.SchemaSQLQuery.FieldByName('Field').AsString, theTable.ObjName));
-            inc(ColumnDelCounter);
-
-            SQLStr.Add('ALTER TABLE '+theTable.ObjName+' DROP COLUMN '+DMDB.SchemaSQLQuery.FieldByName('Field').AsString);
-          end
+            DropColumns.Add(DMDB.SchemaSQLQuery.FieldByName('Field').AsString)
           else
           begin
             //Check if column has to be altered
@@ -2829,9 +2829,7 @@ begin
 
             if(ColumnChanged)or(ChangeColumnName)then
             begin
-              Log.Add(DMMain.GetTranslatedMessage('Modifying column %s from table %s', 158,
-                DMDB.SchemaSQLQuery.FieldByName('Field').AsString, theTable.ObjName));
-              inc(ColumnModCounter);
+              ModifiedColumns.Add(DMDB.SchemaSQLQuery.FieldByName('Field').AsString);
 
               //New name
               if(ChangeColumnName)then
@@ -2852,6 +2850,26 @@ begin
           DMDB.SchemaSQLQuery.Next;
         end;
         DMDB.SchemaSQLQuery.Close;
+
+        if(DropColumns.Count>0)then
+          if(MessageDlg('Drop the following columns from table "'+theTable.ObjName+'"?'+#13#10+
+            'All data in these columns will be permanently lost.'+#13#10#13#10+
+            DropColumns.CommaText+#13#10#13#10+
+            'Choose No to skip all remaining changes to this table.',
+            mtWarning, [mbYes, mbNo], 0, mbNo)<>mrYes)then
+          begin
+            //Indices can depend on the retained columns. Standard inserts
+            //can replace entire rows and lose the retained values.
+            SkippedTables.Add(theTable);
+            Log.Add('User skipped remaining changes to table '+theTable.ObjName+
+              '. Kept '+IntToStr(DropColumns.Count)+' column(s): '+DropColumns.CommaText);
+            continue;
+          end;
+
+        for j:=0 to ModifiedColumns.Count-1 do
+          Log.Add(DMMain.GetTranslatedMessage('Modifying column %s from table %s', 158,
+            ModifiedColumns[j], theTable.ObjName));
+        inc(ColumnModCounter, ModifiedColumns.Count);
 
         //Check Model columns against DB Columns
         for j:=0 to theTable.Columns.Count-1 do
@@ -2912,8 +2930,6 @@ begin
         //Primary Key change
         if(NewPrimaryKey)then
         begin
-          SQL2Str.Clear;
-
           Log.Add(DMMain.GetTranslatedMessage('Change primary key on table %s', 160, theTable.ObjName));
           inc(PKChangedCounter);
 
@@ -2952,6 +2968,17 @@ begin
         //Ignore Errors
         for j:=0 to SQL2Str.Count-1 do
           ExecSyncStmt(SQL2Str[j], True);
+
+        for j:=0 to DropColumns.Count-1 do
+        begin
+          Log.Add(DMMain.GetTranslatedMessage('Dropping column %s from table %s', 157,
+            DropColumns[j], theTable.ObjName));
+          ErrCount:=SyncErrors.Count;
+          ExecSyncStmt('ALTER TABLE '+AnsiQuotedStr(theTable.ObjName, '`')+
+            ' DROP COLUMN '+AnsiQuotedStr(DropColumns[j], '`'), False);
+          if(SyncErrors.Count=ErrCount)then
+            inc(ColumnDelCounter);
+        end;
 
         //Execute the SQL Commandos
         for j:=0 to SQLStr.Count-1 do
@@ -3189,7 +3216,8 @@ begin
         begin
           theTable:=TEERTable(ModelTables[i]);
 
-          EERMySQLSyncStdInserts(theTable, Log);
+          if(SkippedTables.IndexOf(theTable)=-1)then
+            EERMySQLSyncStdInserts(theTable, Log);
         end;
       end;
 
@@ -3318,7 +3346,10 @@ begin
     SyncErrors.Free;
     DbTables.Free;
     ModelTables.Free;
+    SkippedTables.Free;
     DbColumns.Free;
+    DropColumns.Free;
+    ModifiedColumns.Free;
     SQLStr.Free;
     SQL2Str.Free;
     IndexColumnParams.Free;
