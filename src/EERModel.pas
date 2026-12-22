@@ -132,6 +132,8 @@ type
   // -----------------------------------------------
   // Declaration of the MAIN-Class
 
+  TEERObj = class;
+
   TEERModel = class(TPanel)
   public
     //Called after SetModelName (the owning TEERForm updates its captions;
@@ -205,7 +207,7 @@ type
     function GetFirstSelectedObj: TObject;
     procedure SelectAllObjs;
     procedure DeSelectAllObjs(ExcludeObj: TObject);
-    procedure DeleteSelectedObjs(AddToLog: Boolean = True);
+    procedure DeleteSelectedObjs(AddToLog: Boolean = True; Target: TEERObj = nil);
     //Aligns Selected Objs
     procedure AlignSelectedObjs(alignPos: TEERObjectAlign);
 
@@ -5238,9 +5240,18 @@ begin
 end;
 
 
-procedure TEERModel.DeleteSelectedObjs(AddToLog: Boolean);
+procedure TEERModel.DeleteSelectedObjs(AddToLog: Boolean; Target: TEERObj);
 var i, j: integer;
   theRels: TList;
+
+  // A palette command targets just one object, independent of the canvas selection.
+  function ShouldDelete(Obj: TEERObj): Boolean;
+  begin
+    if Target<>nil then
+      Result:=Obj=Target
+    else
+      Result:=Obj.Selected;
+  end;
 
   procedure AddRel(theRel: Pointer);
   begin
@@ -5266,7 +5277,7 @@ begin
       //Tables, collecting their relations
       for i:=ComponentCount-1 downto 0 do
         if(Components[I].Classparent=TEERObj)then
-          if(TEERObj(Components[I]).Selected)and
+          if ShouldDelete(TEERObj(Components[I])) and
             (Components[I] is TEERTable)then
           begin
             LogSubAction(at_DeleteObj, TEERObj(Components[I]).Obj_id,
@@ -5281,7 +5292,7 @@ begin
       //Notes, images, regions; selected relations are collected
       for i:=ComponentCount-1 downto 0 do
         if(Components[I].Classparent=TEERObj)then
-          if(TEERObj(Components[I]).Selected)and
+          if ShouldDelete(TEERObj(Components[I])) and
             (Not(Components[I] is TEERTable))then
           begin
             if(Components[I] is TEERRel)then
@@ -5305,7 +5316,7 @@ begin
     for i:=ComponentCount-1 downto 0 do
     begin
       if(Components[I].Classparent=TEERObj)then
-        if(TEERObj(Components[I]).Selected)then
+        if ShouldDelete(TEERObj(Components[I])) then
         begin
           TEERObj(Components[I]).DeleteObj;
         end;

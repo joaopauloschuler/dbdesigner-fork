@@ -373,16 +373,24 @@ begin
 end;
 
 procedure TPaletteModelFrom.DeleteMIClick(Sender: TObject);
+var Node: TTreeNode;
+  i: Integer;
 begin
-  //Columns cannot be selected
-  if(Assigned(TablesTreeView.Selected))then
-    if(Assigned(TablesTreeView.Selected.Data))and
-      (TablesTreeView.Selected.ImageIndex<>1)and
-      (TablesTreeView.Selected.ImageIndex<>2)then
-    begin
-      TEERObj(TablesTreeView.Selected.Data).DeleteObj;
+  Node:=TablesTreeView.Selected;
+  if (Node=nil) or (Node.Data=nil) or (EERModel=nil) or
+    not (MainForm.FActiveEERForm is TEERForm) or
+    (TEERForm(MainForm.FActiveEERForm).EERModel<>EERModel) then
+    Exit;
 
-      RefreshTablesTreeView(EERModel);
+  // Group nodes also carry data for re-expansion. Only accept live objects
+  // of the right type at the table and relation levels of the tree.
+  for i:=0 to EERModel.ComponentCount-1 do
+    if Pointer(EERModel.Components[i])=Node.Data then
+    begin
+      if ((Node.Level=0) and (EERModel.Components[i] is TEERTable)) or
+        ((Node.Level=2) and (Node.ImageIndex=3) and (EERModel.Components[i] is TEERRel)) then
+        MainForm.ConfirmAndDelete(TEERObj(EERModel.Components[i]));
+      Exit;
     end;
 end;
 
@@ -503,8 +511,15 @@ begin
 
   theNode:=TablesTreeView.GetNodeAt(X, Y);
 
+  // Never apply the popup command to a previously selected row.
+  if Button=mbRight then
+  begin
+    TablesTreeView.Selected:=theNode;
+    Exit;
+  end;
+
   //check if a table should be dragged
-  if(theNode<>nil)then
+  if(theNode<>nil)and(theNode.Level=0)then
     if(theNode.Data<>nil)then
       if(TObject(theNode.Data) is TEERTable)then
       begin

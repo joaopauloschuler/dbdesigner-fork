@@ -480,6 +480,7 @@ type
     procedure RegisterEERForm(F: TEERForm);
     procedure UnregisterEERForm(F: TEERForm);
     procedure SwitchToEERForm(F: TEERForm);
+    procedure ConfirmAndDelete(Target: TEERObj);
   end;
 
 var
@@ -955,16 +956,26 @@ begin
 end;
 
 procedure TMainForm.DeleteMIClick(Sender: TObject);
+begin
+  ConfirmAndDelete(nil);
+end;
+
+procedure TMainForm.ConfirmAndDelete(Target: TEERObj);
 var ObjectList: TList;
+  Model: TEERModel;
   i, j: integer;
   s: string;
 begin
   if(FActiveEERForm<>nil)then
     if(FActiveEERForm.Classname='TEERForm')then
     begin
+      Model:=TEERForm(FActiveEERForm).EERModel;
       ObjectList:=TList.Create;
       try
-        TEERForm(FActiveEERForm).EERModel.GetEERObjectList([EERAllObjects], ObjectList, True);
+        if Target=nil then
+          Model.GetEERObjectList([EERAllObjects], ObjectList, True)
+        else
+          ObjectList.Add(Target);
 
         //Add ALL relations from tables
         for i:=0 to ObjectList.Count-1 do
@@ -982,7 +993,7 @@ begin
 
           end;
 
-        TEERForm(FActiveEERForm).EERModel.SortEERObjectListByObjName(ObjectList);
+        Model.SortEERObjectListByObjName(ObjectList);
 
         s:='';
         for i:=0 to ObjectList.Count-1 do
@@ -996,7 +1007,9 @@ begin
           if(MessageDlg('Are you sure you want to delete the selected Objects?'+#13#10+
             'The following Objects will be deleted:'+#13#10#13#10+
             s, mtConfirmation, [mbYes, mbNo], 0)=mrYes)then
-            TEERForm(FActiveEERForm).EERModel.DeleteSelectedObjs;
+            if (FActiveEERForm is TEERForm) and
+              (TEERForm(FActiveEERForm).EERModel=Model) then
+              Model.DeleteSelectedObjs(True, Target);
       finally
         ObjectList.Free;
       end;
