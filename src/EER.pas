@@ -294,8 +294,9 @@ begin
     else
       FocusArea:=TEERRel(Target).RelMiddle;
 
-  ScrollBox.HorzScrollBar.Position:=FocusArea.Left+(FocusArea.Width-ScrollBox.ClientWidth) div 2;
-  ScrollBox.VertScrollBar.Position:=FocusArea.Top+(FocusArea.Height-ScrollBox.ClientHeight) div 2;
+  // A centered model can keep its offset when the window shrinks.
+  ScrollBox.HorzScrollBar.Position:=EERModel.Left+FocusArea.Left+(FocusArea.Width-ScrollBox.ClientWidth) div 2;
+  ScrollBox.VertScrollBar.Position:=EERModel.Top+FocusArea.Top+(FocusArea.Height-ScrollBox.ClientHeight) div 2;
   EERModel.Invalidate;
 end;
 
