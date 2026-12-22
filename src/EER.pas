@@ -407,12 +407,7 @@ begin
           mtInformation, [mbYes, mbNo], 0)=mrNo)then
           Exit;
 
-      //Set Model Name is it is Noname
-      if(Copy(EERModel.GetModelName, 1, 6)='Noname')then
-        EERModel.SetModelName(Copy(ExtractFileName(theFileName), 1, Length(ExtractFileName(theFileName))-Length(ExtractFileExt(theFileName))));
-
-      EERModel.ModelFilename:=theFileName;
-      EERModel.SaveToFile(theFileName);
+      EERModel.SaveAsFile(theFileName);
       ModelNameChanged(EERModel);
 
       //Add file to recent file list

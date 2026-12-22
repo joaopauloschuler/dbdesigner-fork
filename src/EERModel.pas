@@ -194,6 +194,7 @@ type
     procedure CheckAllRelations;
 
     //Load and store functions
+    procedure SaveAsFile(const fname: string);
     procedure SaveToFile(fname: string; WriteSettings: Boolean = True;
       OnlySelected: Boolean = False; UpdateModelFileName: Boolean = True);
     procedure LoadFromFile(fname: string; ReadSettings: Boolean = True; SelectObjs: Boolean = False; MoveToSavedPosition: Boolean = True; AddDataToExistingModel: Boolean = True);
@@ -371,6 +372,9 @@ type
 
     //Reserved Words
     ReservedWords: TStringList;
+
+    procedure WriteModelFile(const fname: string; SavedName: string;
+      WriteSettings, OnlySelected, UpdateModelFileName: Boolean);
   public
     { Public declarations }
 
@@ -1199,7 +1203,7 @@ type
 
 implementation
 
-uses MainDM, EERDM, SQLScriptUtils;
+uses MainDM, EERDM, SQLScriptUtils, SafeFileSave;
 
 // -----------------------------------------------
 // Implementation of the MAIN-Class
@@ -3268,36 +3272,47 @@ begin
 end;
 
 
+procedure TEERModel.SaveAsFile(const fname: string);
+var SavedName: string;
+begin
+  SavedName:=ModelName;
+  if Copy(SavedName, 1, 6)='Noname' then
+    SavedName:='';
+  WriteModelFile(fname, SavedName, True, False, True);
+end;
+
 procedure TEERModel.SaveToFile(fname: string; WriteSettings: Boolean = True;
   OnlySelected: Boolean = False; UpdateModelFileName: Boolean = True);
-var theFile: Textfile;
+begin
+  WriteModelFile(fname, ModelName, WriteSettings, OnlySelected, UpdateModelFileName);
+end;
+
+procedure TEERModel.WriteModelFile(const fname: string; SavedName: string;
+  WriteSettings, OnlySelected, UpdateModelFileName: Boolean);
+var theFile: TAtomicTextFile;
   i, j: integer;
   DT: TEERDatatype;
   xpos, ypos: integer;
   s: string;
   DecSep: char;
-  origModelFilename: string;
 begin
   if(fname='')then
     raise EInOutError.Create(DMMain.GetTranslatedMessage('This model has no filename. Please use Save As... to save the model.', 31));
 
-  origModelFilename:=ModelFilename;
+  if WriteSettings and (SavedName='') then
+    SavedName:=ChangeFileExt(ExtractFileName(fname), '');
+
+  theFile:=TAtomicTextFile.Create(fname);
   try
-    ModelFilename:=fname;
-
-    AssignFile(theFile, fname);
-    ReWrite(theFile);
-    try
-
-      WriteLn(theFile, '<?xml version="1.0" standalone="yes" ?>');
-      WriteLn(theFile, '<DBMODEL Version="4.0">');
+      theFile.WriteLn('<?xml version="1.0" standalone="yes" ?>');
+      theFile.WriteLn('<DBMODEL Version="4.0">');
 
       //--------------------------------------------------------
       //ModelSettings
 
       if(WriteSettings)then
       begin
-        WriteLn(theFile, '<SETTINGS>');
+        theFile.WriteLn('<SETTINGS>');
 
         if(Assigned(TScrollingWinControl(parent).HorzScrollBar))then
           xpos:=TScrollingWinControl(parent).HorzScrollBar.Position
@@ -3316,16 +3331,12 @@ begin
             s:=s+IntToStr(i)+';';
         s:=Copy(s, 1, Length(s)-1);
 
-        if(ModelName='')then
-          ModelName:=Copy(ExtractFileName(ModelFilename),
-            1, Length(ExtractFileName(ModelFilename))-Length(ExtractFileExt(ModelFilename)));
-
         DecSep:=DefaultFormatSettings.DecimalSeparator;
         try
           DefaultFormatSettings.DecimalSeparator:='.';
 
-          WriteLn(theFile, '<GLOBALSETTINGS '+
-            'ModelName="'+DMMain.EncodeText4XML(ModelName)+'" '+
+          theFile.WriteLn('<GLOBALSETTINGS '+
+            'ModelName="'+DMMain.EncodeText4XML(SavedName)+'" '+
             'IDModel="'+IntToStr(IDModel)+'" '+
             'IDVersion="'+IntToStr(IDVersion)+'" '+
             'VersionStr="'+VersionStr+'" '+
@@ -3369,19 +3380,19 @@ begin
 
 
         //DatatypesGroups
-        WriteLn(theFile, '<DATATYPEGROUPS>');
+        theFile.WriteLn('<DATATYPEGROUPS>');
         for i:=0 to DatatypeGroups.Count-1 do
-          WriteLn(theFile, '<DATATYPEGROUP Name="'+TEERDatatypeGroup(DatatypeGroups[i]).Groupname+'" '+
+          theFile.WriteLn('<DATATYPEGROUP Name="'+TEERDatatypeGroup(DatatypeGroups[i]).Groupname+'" '+
             'Icon="'+IntToStr(TEERDatatypeGroup(DatatypeGroups[i]).IconNr)+'" />');
-        WriteLn(theFile, '</DATATYPEGROUPS>');
+        theFile.WriteLn('</DATATYPEGROUPS>');
 
         //Datatypes
-        WriteLn(theFile, '<DATATYPES>');
+        theFile.WriteLn('<DATATYPES>');
         for i:=0 to Datatypes.Count-1 do
         begin
           DT:=TEERDatatype(Datatypes[i]);
 
-          WriteLn(theFile, '<DATATYPE '+
+          theFile.WriteLn('<DATATYPE '+
             'ID="'+IntToStr(DT.id)+'" '+
             'IDGroup="'+IntToStr(DT.group)+'" '+
             'TypeName="'+DMMain.EncodeText4XML(DT.TypeName)+'" '+
@@ -3397,164 +3408,164 @@ begin
 
           if(DT.ParamCount>0)then
           begin
-            WriteLn(theFile, '<PARAMS>');
+            theFile.WriteLn('<PARAMS>');
             for j:=0 to DT.ParamCount-1 do
-              WriteLn(theFile, '<PARAM Name="'+DMMain.EncodeText4XML(DT.Param[j])+'" '+
+              theFile.WriteLn('<PARAM Name="'+DMMain.EncodeText4XML(DT.Param[j])+'" '+
               '/>');
-            WriteLn(theFile, '</PARAMS>');
+            theFile.WriteLn('</PARAMS>');
           end;
 
           if(DT.OptionCount>0)then
           begin
-            WriteLn(theFile, '<OPTIONS>');
+            theFile.WriteLn('<OPTIONS>');
             for j:=0 to DT.OptionCount-1 do
-              WriteLn(theFile, '<OPTION Name="'+DMMain.EncodeText4XML(DT.Options[j])+'" '+
+              theFile.WriteLn('<OPTION Name="'+DMMain.EncodeText4XML(DT.Options[j])+'" '+
                 'Default="'+IntToStr(Ord(DT.OptionDefaults[j]))+'" '+
                 '/>');
-            WriteLn(theFile, '</OPTIONS>');
+            theFile.WriteLn('</OPTIONS>');
           end;
 
-          WriteLn(theFile, '</DATATYPE>');
+          theFile.WriteLn('</DATATYPE>');
         end;
-        WriteLn(theFile, '</DATATYPES>');
+        theFile.WriteLn('</DATATYPES>');
 
         //Common DataTypes
-        WriteLn(theFile, '<COMMON_DATATYPES>');
+        theFile.WriteLn('<COMMON_DATATYPES>');
         for i:=0 to CommonDataType.Count-1 do
-          WriteLn(theFile, '<COMMON_DATATYPE ID="'+CommonDataType[i]+'" />');
-        WriteLn(theFile, '</COMMON_DATATYPES>');
+          theFile.WriteLn('<COMMON_DATATYPE ID="'+CommonDataType[i]+'" />');
+        theFile.WriteLn('</COMMON_DATATYPES>');
 
         //TablePrefix
-        WriteLn(theFile, '<TABLEPREFIXES>');
+        theFile.WriteLn('<TABLEPREFIXES>');
         for i:=0 to TablePrefix.Count-1 do
-          WriteLn(theFile, '<TABLEPREFIX Name="'+DMMain.EncodeText4XML(TablePrefix[i])+'" />');
-        WriteLn(theFile, '</TABLEPREFIXES>');
+          theFile.WriteLn('<TABLEPREFIX Name="'+DMMain.EncodeText4XML(TablePrefix[i])+'" />');
+        theFile.WriteLn('</TABLEPREFIXES>');
 
         //Region Colors
-        WriteLn(theFile, '<REGIONCOLORS>');
+        theFile.WriteLn('<REGIONCOLORS>');
         for i:=0 to RegionColors.Count-1 do
-          WriteLn(theFile, '<REGIONCOLOR Color="'+RegionColors[i]+'" />');
-        WriteLn(theFile, '</REGIONCOLORS>');
+          theFile.WriteLn('<REGIONCOLOR Color="'+RegionColors[i]+'" />');
+        theFile.WriteLn('</REGIONCOLORS>');
 
         //Reserved Words
         DecSep:=DefaultFormatSettings.DecimalSeparator;
         try
           DefaultFormatSettings.DecimalSeparator:='.';
 
-          WriteLn(theFile, '<POSITIONMARKERS>');
+          theFile.WriteLn('<POSITIONMARKERS>');
           for i:=0 to PosMarkers.Count-1 do
-            WriteLn(theFile, '<POSITIONMARKER ZoomFac="'+FormatFloat('##0.0#####', TPosMarker(PosMarkers.Items[i]).ZoomFac)+'" '+
+            theFile.WriteLn('<POSITIONMARKER ZoomFac="'+FormatFloat('##0.0#####', TPosMarker(PosMarkers.Items[i]).ZoomFac)+'" '+
               'X="'+IntToStr(TPosMarker(PosMarkers.Items[i]).X)+'" Y="'+IntToStr(TPosMarker(PosMarkers.Items[i]).Y)+'" />');
-          WriteLn(theFile, '</POSITIONMARKERS>');
+          theFile.WriteLn('</POSITIONMARKERS>');
         finally
           DefaultFormatSettings.DecimalSeparator:=DecSep;
         end;
 
 
-        WriteLn(theFile, '</SETTINGS>');
+        theFile.WriteLn('</SETTINGS>');
       end;
 
       //-----------------------------------------------------------
       //Metadata
-      WriteLn(theFile, '<METADATA>');
+      theFile.WriteLn('<METADATA>');
 
       //Regions
-      WriteLn(theFile, '<REGIONS>');
+      theFile.WriteLn('<REGIONS>');
       for i:=0 to ComponentCount-1 do
         if(Components[i].Classname='TEERRegion')and
           ((OnlySelected=False)or(TEERObj(Components[i]).Selected))then
-          Write(theFile, TEERObj(Components[i]).GetXML);
+          theFile.Write(TEERObj(Components[i]).GetXML);
 
-      WriteLn(theFile, '</REGIONS>');
+      theFile.WriteLn('</REGIONS>');
 
 
       //Tables
-      WriteLn(theFile, '<TABLES>');
+      theFile.WriteLn('<TABLES>');
       for i:=0 to ComponentCount-1 do
         if(Components[i].Classname='TEERTable')and
           ((OnlySelected=False)or(TEERObj(Components[i]).Selected))then
-          Write(theFile, TEERObj(Components[i]).GetXML);
+          theFile.Write(TEERObj(Components[i]).GetXML);
 
-      WriteLn(theFile, '</TABLES>');
+      theFile.WriteLn('</TABLES>');
 
 
       //Relations
-      WriteLn(theFile, '<RELATIONS>');
+      theFile.WriteLn('<RELATIONS>');
       for i:=0 to ComponentCount-1 do
         if(Components[i].Classname='TEERRel')and
           ((OnlySelected=False)or(TEERObj(Components[i]).Selected))then
-          Write(theFile, TEERObj(Components[i]).GetXML);
+          theFile.Write(TEERObj(Components[i]).GetXML);
 
-      WriteLn(theFile, '</RELATIONS>');
+      theFile.WriteLn('</RELATIONS>');
 
       //Notes
-      WriteLn(theFile, '<NOTES>');
+      theFile.WriteLn('<NOTES>');
       for i:=0 to ComponentCount-1 do
         if(Components[i].Classname='TEERNote')and
           ((OnlySelected=False)or(TEERObj(Components[i]).Selected))then
-          Write(theFile, TEERObj(Components[i]).GetXML);
+          theFile.Write(TEERObj(Components[i]).GetXML);
 
-      WriteLn(theFile, '</NOTES>');
+      theFile.WriteLn('</NOTES>');
 
       //Notes
-      WriteLn(theFile, '<IMAGES>');
+      theFile.WriteLn('<IMAGES>');
       for i:=0 to ComponentCount-1 do
         if(Components[i].Classname='TEERImage')and
           ((OnlySelected=False)or(TEERObj(Components[i]).Selected))then
-          Write(theFile, TEERObj(Components[i]).GetXML);
+          theFile.Write(TEERObj(Components[i]).GetXML);
 
-      WriteLn(theFile, '</IMAGES>');
+      theFile.WriteLn('</IMAGES>');
 
-      WriteLn(theFile, '</METADATA>');
+      theFile.WriteLn('</METADATA>');
 
 
     
       //-----------------------------------------------------------
       //PluginData
-      WriteLn(theFile, '<PLUGINDATA>');
+      theFile.WriteLn('<PLUGINDATA>');
 
-      WriteLn(theFile, '<PLUGINDATARECORDS>');
+      theFile.WriteLn('<PLUGINDATARECORDS>');
       for i:=0 to PluginData.Count-1 do
       begin
         //PluginData
-        WriteLn(theFile, '<PLUGINDATARECORD PluginName="'+DMMain.EncodeText4XML(TEERPluginData(PluginData[i]).PluginName)+'" '+
+        theFile.WriteLn('<PLUGINDATARECORD PluginName="'+DMMain.EncodeText4XML(TEERPluginData(PluginData[i]).PluginName)+'" '+
           'Obj_id="'+IntToStr(TEERPluginData(PluginData[i]).Obj_id)+'" '+
           'DataValue="nil">');
-        WriteLn(theFile, '<PLUGINDATAPARAMS>');
+        theFile.WriteLn('<PLUGINDATAPARAMS>');
         for j:=0 to TEERPluginData(PluginData[i]).Params.Count-1 do
-          WriteLn(theFile, '<PLUGINDATAPARAM Value="'+DMMain.EncodeText4XML(TEERPluginData(PluginData[i]).Params[j])+'" />');
-        WriteLn(theFile, '</PLUGINDATAPARAMS>');
-        WriteLn(theFile, '</PLUGINDATARECORD>');
+          theFile.WriteLn('<PLUGINDATAPARAM Value="'+DMMain.EncodeText4XML(TEERPluginData(PluginData[i]).Params[j])+'" />');
+        theFile.WriteLn('</PLUGINDATAPARAMS>');
+        theFile.WriteLn('</PLUGINDATARECORD>');
       end;
-      WriteLn(theFile, '</PLUGINDATARECORDS>');
+      theFile.WriteLn('</PLUGINDATARECORDS>');
 
-      WriteLn(theFile, '</PLUGINDATA>');
+      theFile.WriteLn('</PLUGINDATA>');
 
 
 
       //-----------------------------------------------------------
       //QueryData
-      WriteLn(theFile, '<QUERYDATA>');
+      theFile.WriteLn('<QUERYDATA>');
 
-      WriteLn(theFile, '<QUERYRECORDS>');
+      theFile.WriteLn('<QUERYRECORDS>');
       for i:=0 to StoredSQLCmds.Count-1 do
       begin
-        WriteLn(theFile, '<QUERYRECORD SQLCmdType="'+IntToStr(TStoredSQLCmd(StoredSQLCmds[i]).SQLCmdType)+'" '+
+        theFile.WriteLn('<QUERYRECORD SQLCmdType="'+IntToStr(TStoredSQLCmd(StoredSQLCmds[i]).SQLCmdType)+'" '+
           'StoredPosition="'+DMMain.EncodeText4XML(TStoredSQLCmd(StoredSQLCmds[i]).StoredPosition)+'" '+
           'SQLText="'+DMMain.EncodeText4XML(TStoredSQLCmd(StoredSQLCmds[i]).SQLText)+'" />');
       end;
-      WriteLn(theFile, '</QUERYRECORDS>');
+      theFile.WriteLn('</QUERYRECORDS>');
 
-      WriteLn(theFile, '</QUERYDATA>');
+      theFile.WriteLn('</QUERYDATA>');
 
 
       //-----------------------------------------------------------
       //Placed Models
-      WriteLn(theFile, '<LINKEDMODELS>');
+      theFile.WriteLn('<LINKEDMODELS>');
 
       for i:=0 to LinkedModels.Count-1 do
       begin
-        WriteLn(theFile, '<LINKEDMODEL IDLinkedModel="'+IntToStr(TEERLinkedModel(LinkedModels[i]).IDLinkedModel)+'" '+
+        theFile.WriteLn('<LINKEDMODEL IDLinkedModel="'+IntToStr(TEERLinkedModel(LinkedModels[i]).IDLinkedModel)+'" '+
           'ModelName="'+DMMain.EncodeText4XML(TEERLinkedModel(LinkedModels[i]).ModelName)+'" '+
           'IDModel="'+IntToStr(TEERLinkedModel(LinkedModels[i]).IDModel)+'" '+
           'IsStoredInDB="'+IntToStr(Ord(TEERLinkedModel(LinkedModels[i]).IsStoredInDB))+'" '+
@@ -3567,16 +3578,20 @@ begin
           'User="'+DMMain.EncodeText4XML(TEERLinkedModel(LinkedModels[i]).User)+'" />');
       end;
 
-      WriteLn(theFile, '</LINKEDMODELS>');
+      theFile.WriteLn('</LINKEDMODELS>');
 
 
-      WriteLn(theFile, '</DBMODEL>');
-    finally
-      CloseFile(theFile);
-    end;
+      theFile.WriteLn('</DBMODEL>');
+      theFile.Commit;
   finally
-    if(Not(UpdateModelFileName))then
-      ModelFilename:=origModelFilename;
+    theFile.Free;
+  end;
+
+  if UpdateModelFileName then
+  begin
+    ModelFilename:=fname;
+    if ModelName<>SavedName then
+      SetModelName(SavedName);
   end;
 end;
 

@@ -11,7 +11,7 @@ program TestSQLExport;
 // Failures are written to stdout and end with exit code 1.
 
 uses
-  {$IFDEF UNIX}cthreads,{$ENDIF}
+  {$IFDEF UNIX}cthreads, BaseUnix,{$ENDIF}
   Interfaces, // LCL
   // InterfaceBase added: hook for the message dialogs
   //Classes, SysUtils, Forms, Controls, Graphics,
@@ -25,6 +25,12 @@ type
   // modal LCL exception dialog.
   TTestExceptionHandler = class
     procedure HandleException(Sender: TObject; E: Exception);
+  end;
+
+  ESaveInterrupted = class(Exception);
+  TFailingPrefixes = class(TStringList)
+  protected
+    function Get(Index: Integer): string; override;
   end;
 
 var
@@ -60,6 +66,80 @@ procedure Check(Condition: Boolean; const MessageText: string);
 begin
   if not Condition then
     raise Exception.Create(MessageText);
+end;
+
+function TFailingPrefixes.Get(Index: Integer): string;
+begin
+  if Index = 0 then
+    raise ESaveInterrupted.Create('Interrupted while writing table prefixes');
+  Result := inherited Get(Index);
+end;
+
+procedure TestSafeModelSave;
+var
+  Source: TEERModel;
+  Data: TStringList;
+  ID: TGUID;
+  Dir, Target, Temp, OldName, OldPath: string;
+  {$IFDEF UNIX}Info: Stat;{$ENDIF}
+begin
+  WriteLn('Testing failed and temporary model saves');
+  Check(CreateGUID(ID) = 0, 'Cannot generate test directory name');
+  Dir := GetTempDir(False) + GUIDToString(ID);
+  Check(CreateDir(Dir), 'Cannot create test directory');
+  Target := Dir + PathDelim + 'saved.xml';
+  Temp := Dir + PathDelim + 'clipboard.xml';
+  Source := TEERModel.Create(ParentForm);
+  Data := TStringList.Create;
+  try
+    Source.Parent := ParentForm;
+    OldName := Source.GetModelName;
+    OldPath := Source.ModelFilename;
+    Source.IsChanged := True;
+    Data.Add('previous file');
+    Data.SaveToFile(Target);
+    {$IFDEF UNIX}
+    Check(fpChmod(Target, &600) = 0, 'Cannot set test permissions');
+    {$ENDIF}
+
+    // Fail after the XML header and global settings have been written.
+    FreeAndNil(Source.TablePrefix);
+    Source.TablePrefix := TFailingPrefixes.Create;
+    Source.TablePrefix.Add('prefix');
+    try
+      Source.SaveAsFile(Target);
+      Check(False, 'Expected serialization failure');
+    except
+      on ESaveInterrupted do ;
+    end;
+    Data.LoadFromFile(Target);
+    Check(Data.Text = 'previous file' + LineEnding, 'Failed save damaged the original');
+    Check((Source.ModelFilename = OldPath) and (Source.GetModelName = OldName)
+      and Source.IsChanged, 'Failed Save As changed model state');
+
+    Source.TablePrefix.Clear;
+    Source.SaveAsFile(Target);
+    Data.LoadFromFile(Target);
+    Check((Source.ModelFilename = Target) and (Source.GetModelName = 'saved')
+      and (Pos('ModelName="saved"', Data.Text) > 0), 'Incorrect Save As name');
+    {$IFDEF UNIX}
+    Check((fpStat(Target, Info) = 0) and ((Info.st_mode and &777) = &600),
+      'Overwriting model changed file permissions');
+    {$ENDIF}
+
+    Source.SaveToFile(Temp, False, True, False);
+    Data.LoadFromFile(Temp);
+    Check((Pos('<SETTINGS>', Data.Text) = 0) and (Pos('</DBMODEL>', Data.Text) > 0),
+      'Incorrect selection XML');
+    Check((Source.ModelFilename = Target) and (Source.GetModelName = 'saved')
+      and Source.IsChanged, 'Temporary save changed model state');
+  finally
+    Data.Free;
+    Source.Free;
+    DeleteFile(Temp);
+    DeleteFile(Target);
+    Check(RemoveDir(Dir), 'Save left a temporary file behind');
+  end;
 end;
 
 procedure TestModelRoundTrip(Source: TEERModel);
@@ -238,6 +318,7 @@ begin
       end
       else
       begin
+        TestSafeModelSave;
         TestModelRoundTrip(Model);
         WriteLn('SUCCESS: SQL export test complete, ', TableCount, ' tables');
       end;
